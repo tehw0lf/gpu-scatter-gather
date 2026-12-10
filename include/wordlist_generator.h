@@ -93,6 +93,14 @@ typedef struct wg_MultiGpuGenerator {
  * An invalid `device_id` returns NULL and sets the error (see `wg_get_error`).
  * The new context stays current on the calling thread.
  *
+ * It is pushed on the calling thread's context stack, and `wg_destroy` pops it
+ * only when it is the current (top) context. Several generators created with a
+ * NULL `ctx` on one thread must therefore be destroyed in reverse order of
+ * creation on that thread. Otherwise a destroyed context can become current,
+ * and later driver calls fail with `CUDA_ERROR_CONTEXT_IS_DESTROYED`.
+ * A caller that needs another order pops the context itself (`cuCtxPopCurrent`)
+ * right after `wg_create` and before creating the next generator.
+ *
  * With a non-NULL `ctx` the generator loads its kernels into that context and
  * allocates its batches in it. `ctx` must be a valid `CUcontext` that outlives
  * the generator. The caller's current context is restored after each call,
@@ -105,6 +113,11 @@ struct wg_WordlistGenerator *wg_create(void *ctx, int32_t device_id);
 
 /**
  * Destroy generator and free all resources
+ *
+ * A context that the generator created (`wg_create` with a NULL `ctx`) is
+ * destroyed too. It leaves the calling thread's context stack only if it is the
+ * current context, so see `wg_create` for the order in which such generators
+ * must be destroyed. A `ctx` provided by the caller is never destroyed.
  *
  * # Safety
  * Safe to call with NULL (no-op)

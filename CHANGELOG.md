@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.11] - 2026-12-10
+
+### Changed
+- The destruction-order rule for generators created with a NULL `ctx` is documented for `wg_create` and `wg_destroy`: destroy them in reverse order of creation on the creating thread, or pop each context with `cuCtxPopCurrent` right after `wg_create`
+
 ## [1.8.10] - 2026-11-25
 
 ### Changed

@@ -70,7 +70,7 @@ typedef struct wg_BatchDevice {
      */
     uintptr_t total_bytes;
     /**
-     * Output format used (WG_FORMAT_*)
+     * Output format used (wg_WG_FORMAT_*)
      */
     int32_t format;
 } wg_BatchDevice;
@@ -121,7 +121,7 @@ void wg_destroy(struct wg_WordlistGenerator *gen);
  * * `len` - Length of character array
  *
  * # Returns
- * WG_SUCCESS or error code
+ * wg_WG_SUCCESS or error code
  */
 int32_t wg_set_charset(struct wg_WordlistGenerator *gen,
                        int32_t charset_id,
@@ -137,7 +137,7 @@ int32_t wg_set_charset(struct wg_WordlistGenerator *gen,
  * * `length` - Number of positions (word length)
  *
  * # Returns
- * WG_SUCCESS or error code
+ * wg_WG_SUCCESS or error code
  */
 int32_t wg_set_mask(struct wg_WordlistGenerator *gen, const int32_t *mask, int32_t length);
 
@@ -146,10 +146,10 @@ int32_t wg_set_mask(struct wg_WordlistGenerator *gen, const int32_t *mask, int32
  *
  * # Arguments
  * * `gen` - Generator handle
- * * `format` - Output format (WG_FORMAT_*)
+ * * `format` - Output format (wg_WG_FORMAT_*)
  *
  * # Returns
- * WG_SUCCESS or error code
+ * wg_WG_SUCCESS or error code
  */
 int32_t wg_set_format(struct wg_WordlistGenerator *gen, int32_t format);
 
@@ -202,7 +202,7 @@ intptr_t wg_generate_batch_host(struct wg_WordlistGenerator *gen,
  * * `batch` - Output structure to fill with device pointer info
  *
  * # Returns
- * WG_SUCCESS or error code
+ * wg_WG_SUCCESS or error code
  */
 int32_t wg_generate_batch_device(struct wg_WordlistGenerator *gen,
                                  uint64_t start_idx,
@@ -236,7 +236,7 @@ void wg_free_batch_device(struct wg_WordlistGenerator *gen, struct wg_BatchDevic
  * * `batch` - [out] Batch result info
  *
  * # Returns
- * WG_SUCCESS or error code
+ * wg_WG_SUCCESS or error code
  *
  * # Safety
  * Caller must synchronize stream before using batch.data.
@@ -247,7 +247,7 @@ void wg_free_batch_device(struct wg_WordlistGenerator *gen, struct wg_BatchDevic
  * CUstream stream;
  * cuStreamCreate(&stream, 0);
  *
- * wg_batch_device_t batch;
+ * struct wg_BatchDevice batch;
  * wg_generate_batch_stream(gen, stream, 0, 100000000, &batch);
  *
  * // Do other work...
@@ -337,7 +337,7 @@ int32_t wg_get_device_count(void);
  * * `total_memory_out` - Output for total device memory in bytes
  *
  * # Returns
- * WG_SUCCESS or error code
+ * wg_WG_SUCCESS or error code
  *
  * # Example
  * ```c
@@ -347,7 +347,7 @@ int32_t wg_get_device_count(void);
  *     int major, minor;
  *     uint64_t memory;
  *
- *     if (wg_get_device_info(i, name, &major, &minor, &memory) == WG_SUCCESS) {
+ *     if (wg_get_device_info(i, name, &major, &minor, &memory) == wg_WG_SUCCESS) {
  *         printf("Device %d: %s (sm_%d%d, %lu MB)\n",
  *                i, name, major, minor, memory / (1024*1024));
  *     }
@@ -391,7 +391,7 @@ struct wg_MultiGpuGenerator *wg_multigpu_create_with_devices(const int32_t *devi
  * * `len` - Length of character array
  *
  * # Returns
- * WG_SUCCESS or error code
+ * wg_WG_SUCCESS or error code
  */
 int32_t wg_multigpu_set_charset(struct wg_MultiGpuGenerator *gen,
                                 int32_t charset_id,
@@ -407,7 +407,7 @@ int32_t wg_multigpu_set_charset(struct wg_MultiGpuGenerator *gen,
  * * `length` - Number of positions (word length)
  *
  * # Returns
- * WG_SUCCESS or error code
+ * wg_WG_SUCCESS or error code
  */
 int32_t wg_multigpu_set_mask(struct wg_MultiGpuGenerator *gen, const int32_t *mask, int32_t length);
 
@@ -416,10 +416,10 @@ int32_t wg_multigpu_set_mask(struct wg_MultiGpuGenerator *gen, const int32_t *ma
  *
  * # Arguments
  * * `gen` - Multi-GPU generator handle
- * * `format` - Output format (WG_FORMAT_*)
+ * * `format` - Output format (wg_WG_FORMAT_*)
  *
  * # Returns
- * WG_SUCCESS or error code
+ * wg_WG_SUCCESS or error code
  */
 int32_t wg_multigpu_set_format(struct wg_MultiGpuGenerator *gen, int32_t format);
 

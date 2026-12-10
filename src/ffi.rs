@@ -57,7 +57,7 @@ pub struct BatchDevice {
     pub stride: usize,
     /// Total buffer size in bytes
     pub total_bytes: usize,
-    /// Output format used (WG_FORMAT_*)
+    /// Output format used (wg_WG_FORMAT_*)
     pub format: i32,
 }
 
@@ -197,7 +197,7 @@ pub extern "C" fn wg_destroy(gen: *mut WordlistGenerator) {
 /// * `len` - Length of character array
 ///
 /// # Returns
-/// WG_SUCCESS or error code
+/// wg_WG_SUCCESS or error code
 #[no_mangle]
 pub extern "C" fn wg_set_charset(
     gen: *mut WordlistGenerator,
@@ -251,7 +251,7 @@ pub extern "C" fn wg_set_charset(
 /// * `length` - Number of positions (word length)
 ///
 /// # Returns
-/// WG_SUCCESS or error code
+/// wg_WG_SUCCESS or error code
 #[no_mangle]
 pub extern "C" fn wg_set_mask(gen: *mut WordlistGenerator, mask: *const i32, length: i32) -> i32 {
     let internal = unsafe {
@@ -297,10 +297,10 @@ pub extern "C" fn wg_set_mask(gen: *mut WordlistGenerator, mask: *const i32, len
 ///
 /// # Arguments
 /// * `gen` - Generator handle
-/// * `format` - Output format (WG_FORMAT_*)
+/// * `format` - Output format (wg_WG_FORMAT_*)
 ///
 /// # Returns
-/// WG_SUCCESS or error code
+/// wg_WG_SUCCESS or error code
 #[no_mangle]
 pub extern "C" fn wg_set_format(gen: *mut WordlistGenerator, format: i32) -> i32 {
     let internal = unsafe {
@@ -482,7 +482,7 @@ pub extern "C" fn wg_generate_batch_host(
 /// * `batch` - Output structure to fill with device pointer info
 ///
 /// # Returns
-/// WG_SUCCESS or error code
+/// wg_WG_SUCCESS or error code
 #[no_mangle]
 pub extern "C" fn wg_generate_batch_device(
     gen: *mut WordlistGenerator,
@@ -607,7 +607,7 @@ pub extern "C" fn wg_free_batch_device(gen: *mut WordlistGenerator, batch: *mut 
 /// * `batch` - [out] Batch result info
 ///
 /// # Returns
-/// WG_SUCCESS or error code
+/// wg_WG_SUCCESS or error code
 ///
 /// # Safety
 /// Caller must synchronize stream before using batch.data.
@@ -618,7 +618,7 @@ pub extern "C" fn wg_free_batch_device(gen: *mut WordlistGenerator, batch: *mut 
 /// CUstream stream;
 /// cuStreamCreate(&stream, 0);
 ///
-/// wg_batch_device_t batch;
+/// struct wg_BatchDevice batch;
 /// wg_generate_batch_stream(gen, stream, 0, 100000000, &batch);
 ///
 /// // Do other work...
@@ -817,7 +817,7 @@ pub extern "C" fn wg_get_device_count() -> i32 {
 /// * `total_memory_out` - Output for total device memory in bytes
 ///
 /// # Returns
-/// WG_SUCCESS or error code
+/// wg_WG_SUCCESS or error code
 ///
 /// # Example
 /// ```c
@@ -827,7 +827,7 @@ pub extern "C" fn wg_get_device_count() -> i32 {
 ///     int major, minor;
 ///     uint64_t memory;
 ///
-///     if (wg_get_device_info(i, name, &major, &minor, &memory) == WG_SUCCESS) {
+///     if (wg_get_device_info(i, name, &major, &minor, &memory) == wg_WG_SUCCESS) {
 ///         printf("Device %d: %s (sm_%d%d, %lu MB)\n",
 ///                i, name, major, minor, memory / (1024*1024));
 ///     }
@@ -1047,7 +1047,7 @@ pub extern "C" fn wg_multigpu_create_with_devices(
 /// * `len` - Length of character array
 ///
 /// # Returns
-/// WG_SUCCESS or error code
+/// wg_WG_SUCCESS or error code
 #[no_mangle]
 pub extern "C" fn wg_multigpu_set_charset(
     gen: *mut MultiGpuGenerator,
@@ -1100,7 +1100,7 @@ pub extern "C" fn wg_multigpu_set_charset(
 /// * `length` - Number of positions (word length)
 ///
 /// # Returns
-/// WG_SUCCESS or error code
+/// wg_WG_SUCCESS or error code
 #[no_mangle]
 pub extern "C" fn wg_multigpu_set_mask(
     gen: *mut MultiGpuGenerator,
@@ -1150,10 +1150,10 @@ pub extern "C" fn wg_multigpu_set_mask(
 ///
 /// # Arguments
 /// * `gen` - Multi-GPU generator handle
-/// * `format` - Output format (WG_FORMAT_*)
+/// * `format` - Output format (wg_WG_FORMAT_*)
 ///
 /// # Returns
-/// WG_SUCCESS or error code
+/// wg_WG_SUCCESS or error code
 #[no_mangle]
 pub extern "C" fn wg_multigpu_set_format(gen: *mut MultiGpuGenerator, format: i32) -> i32 {
     let internal = unsafe {

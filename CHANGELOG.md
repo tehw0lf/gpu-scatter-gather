@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.11] - 2026-12-10
+
+### Fixed
+- The comments in the generated C header name the constants and the batch type as the header declares them (`wg_WG_SUCCESS`, `wg_WG_FORMAT_*`, `struct wg_BatchDevice`) instead of `WG_SUCCESS`, `WG_FORMAT_*` and `wg_batch_device_t`
+
 ## [1.8.10] - 2026-11-25
 
 ### Changed

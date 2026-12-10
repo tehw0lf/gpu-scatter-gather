@@ -202,7 +202,7 @@ int main() {
     // Set mask: ?1?1?1?1?2?2?2?2 (4 letters + 4 digits)
     int mask[] = {1, 1, 1, 1, 2, 2, 2, 2};
     wg_multigpu_set_mask(gen, mask, 8);
-    wg_multigpu_set_format(gen, WG_FORMAT_PACKED);
+    wg_multigpu_set_format(gen, wg_WG_FORMAT_PACKED);
 
     // Generate 100M words across all GPUs
     uint8_t* buffer = malloc(100000000 * 8);

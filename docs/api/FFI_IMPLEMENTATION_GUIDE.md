@@ -584,11 +584,11 @@ void test_basic_usage() {
 
     // Configure
     int result = wg_set_charset(gen, 1, "abc", 3);
-    assert(result == WG_SUCCESS);
+    assert(result == wg_WG_SUCCESS);
 
     int mask[] = {1, 1};
     result = wg_set_mask(gen, mask, 2);
-    assert(result == WG_SUCCESS);
+    assert(result == wg_WG_SUCCESS);
 
     // Keyspace
     uint64_t keyspace = wg_keyspace_size(gen);
@@ -604,7 +604,7 @@ void test_error_handling() {
 
     // Invalid charset ID
     int result = wg_set_charset(gen, 0, "abc", 3);
-    assert(result != WG_SUCCESS);
+    assert(result != wg_WG_SUCCESS);
 
     const char* error = wg_get_error(gen);
     assert(error != NULL);

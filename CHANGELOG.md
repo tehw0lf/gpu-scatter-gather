@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.11] - 2026-12-10
+
+### Fixed
+- The multi-GPU C example in `README.md` uses `wg_WG_FORMAT_PACKED` from the generated header instead of `WG_FORMAT_PACKED`, which the header does not define, and includes `<stdio.h>`, `<stdlib.h>` and `<sys/types.h>`, so that it compiles as shown
+- The C integration test sample in `docs/api/FFI_IMPLEMENTATION_GUIDE.md` uses `wg_WG_SUCCESS` instead of `WG_SUCCESS`
+
 ## [1.8.10] - 2026-11-25
 
 ### Changed

@@ -189,6 +189,9 @@ cargo run --release --example simple_rust_api
 
 ```c
 #include <wordlist_generator.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/types.h>
 
 int main() {
     // Create multi-GPU generator (uses all GPUs automatically)

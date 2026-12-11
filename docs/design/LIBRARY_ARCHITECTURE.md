@@ -127,7 +127,8 @@ if (idx < wg_keyspace_size(gen)) {
                       ▼
 ┌─────────────────────────────────────────────────┐
 │              C API Layer (FFI)                  │
-│  libwordlist_generator.so / wordlist_gen.dll    │
+│  libgpu_scatter_gather.so (Linux)               │
+│  gpu_scatter_gather.dll (Windows)               │
 │                                                 │
 │  - wg_create(), wg_destroy()                    │
 │  - wg_set_charset(), wg_set_mask()              │

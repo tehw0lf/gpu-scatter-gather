@@ -1,4 +1,4 @@
-# C API Specification: libwordlist_generator
+# C API Specification: libgpu_scatter_gather
 
 **Version**: 3.0 (Multi-GPU Update)
 **Date**: November 22, 2025
@@ -27,7 +27,7 @@
 
 ## Overview
 
-This document specifies the complete C API for `libwordlist_generator`, a high-performance GPU-accelerated wordlist generation library designed for integration into password crackers and security tools.
+This document specifies the complete C API for `libgpu_scatter_gather`, a high-performance GPU-accelerated wordlist generation library designed for integration into password crackers and security tools.
 
 ---
 
@@ -432,7 +432,7 @@ const char* wg_get_error(wg_handle_t gen);
  * @note The string is the library's crate version (`version` in `Cargo.toml`) at build time
  *
  * Example:
- *   printf("libwordlist_generator v%s\n", wg_get_version());
+ *   printf("libgpu_scatter_gather v%s\n", wg_get_version());
  */
 const char* wg_get_version(void);
 
@@ -844,7 +844,7 @@ find_package(CUDA REQUIRED)
 add_executable(my_cracker main.c)
 
 target_link_libraries(my_cracker
-    wordlist_generator  # Our library
+    gpu_scatter_gather  # Our library
     ${CUDA_LIBRARIES}
 )
 
@@ -858,12 +858,12 @@ target_include_directories(my_cracker PRIVATE
 
 ```bash
 # Compile your code
-gcc -c main.c -I/path/to/wordlist_generator/include
+gcc -c main.c -I/path/to/gpu-scatter-gather/include
 
 # Link with library
 gcc main.o -o my_cracker \
-    -L/path/to/wordlist_generator/lib \
-    -lwordlist_generator \
+    -L/path/to/gpu-scatter-gather/target/release \
+    -lgpu_scatter_gather \
     -lcuda
 ```
 

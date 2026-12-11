@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.11] - 2026-12-11
+
+### Changed
+- The heterogeneous-GPU example in `docs/benchmarking/MULTI_GPU_RESULTS.md` destroys its two generators in reverse order of creation
+
 ## [1.8.10] - 2026-11-25
 
 ### Changed

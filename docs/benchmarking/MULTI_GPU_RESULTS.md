@@ -360,6 +360,11 @@ struct wg_WordlistGenerator *gen1 = wg_create(NULL, 1);  // Slow GPU
 // Give 70% to fast GPU, 30% to slow GPU
 wg_generate_batch_host(gen0, 0, 70000000, buf0, size0);
 wg_generate_batch_host(gen1, 70000000, 30000000, buf1, size1);
+
+// Destroy in reverse order of creation: each wg_create(NULL, ...) leaves its
+// context pushed on this thread, and wg_destroy pops it only when it is current
+wg_destroy(gen1);
+wg_destroy(gen0);
 ```
 
 ---

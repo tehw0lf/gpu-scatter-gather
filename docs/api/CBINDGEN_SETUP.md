@@ -108,8 +108,7 @@ gpu-scatter-gather/
 │   └── wordlist_generator.h  # Generated header (auto)
 └── target/
     └── release/
-        ├── libwordlist_generator.so
-        └── libwordlist_generator.a
+        └── libgpu_scatter_gather.so
 ```
 
 ---
@@ -332,7 +331,7 @@ int32_t wg_set_charset(WordlistGenerator *gen,
 cargo build --release
 
 # Header is generated at: include/wordlist_generator.h
-# Library is built at: target/release/libwordlist_generator.so
+# Library is built at: target/release/libgpu_scatter_gather.so
 ```
 
 ---

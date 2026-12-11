@@ -1,4 +1,4 @@
-# Integration Guide: Embedding libwordlist_generator in Password Crackers
+# Integration Guide: Embedding libgpu_scatter_gather in Password Crackers
 
 **Version**: 2.0
 **Date**: November 18, 2025
@@ -19,7 +19,7 @@
 
 ## Overview
 
-This guide explains how to integrate `libwordlist_generator` into GPU-based password crackers like hashcat, John the Ripper, or custom security tools.
+This guide explains how to integrate `libgpu_scatter_gather` into GPU-based password crackers like hashcat, John the Ripper, or custom security tools.
 
 **Key Benefits**:
 - 4-9x faster candidate generation vs CPU
@@ -53,8 +53,8 @@ cd gpu-scatter-gather
 # Build library
 cargo build --release
 
-# Library output: target/release/libwordlist_generator.so (Linux)
-#                 target/release/wordlist_generator.dll (Windows)
+# Library output: target/release/libgpu_scatter_gather.so (Linux)
+#                 target/release/gpu_scatter_gather.dll (Windows)
 ```
 
 ### Step 2: Minimal Integration
@@ -92,7 +92,7 @@ int main() {
 gcc -o test test.c \
     -I/path/to/gpu-scatter-gather/include \
     -L/path/to/gpu-scatter-gather/target/release \
-    -lwordlist_generator \
+    -lgpu_scatter_gather \
     -lcuda
 ```
 
@@ -234,7 +234,7 @@ int main() {
 └─────────────────────────────────────────┘
                  ▼
 ┌─────────────────────────────────────────┐
-│    libwordlist_generator (NEW!)         │
+│    libgpu_scatter_gather (NEW!)         │
 │  - GPU candidate generation             │
 │  - Mask pattern support                 │
 │  - Zero-copy device pointers            │
@@ -363,7 +363,7 @@ After (with library):
 └─────────────────────────────────────────┘
                  ▼
 ┌─────────────────────────────────────────┐
-│    libwordlist_generator (NEW!)         │
+│    libgpu_scatter_gather (NEW!)         │
 │  - GPU mask generation                  │
 │  - Device pointer return                │
 └─────────────────────────────────────────┘
@@ -575,9 +575,9 @@ cleanup:
 **Build**:
 ```bash
 nvcc -o my_cracker my_cracker.c \
-    -I/path/to/wordlist_generator/include \
-    -L/path/to/wordlist_generator/lib \
-    -lwordlist_generator
+    -I/path/to/gpu-scatter-gather/include \
+    -L/path/to/gpu-scatter-gather/target/release \
+    -lgpu_scatter_gather
 ```
 
 **Run**:

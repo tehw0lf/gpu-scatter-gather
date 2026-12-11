@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.11] - 2026-12-11
+
+### Fixed
+- Dropping a `MultiGpuContext` (`wg_multigpu_destroy`) with two or more devices no longer leaves a destroyed context current on the creating thread: the worker contexts are destroyed in reverse order of creation, and the pinned buffers are freed inside their context, so no "Failed to free pinned memory" warning is printed
+
 ## [1.8.10] - 2026-11-25
 
 ### Changed

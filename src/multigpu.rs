@@ -362,7 +362,9 @@ pub struct MultiGpuContext {
     /// Persistent worker threads (for multi-GPU path)
     /// Each tuple: (work_sender, thread_handle)
     worker_threads: Option<Vec<(Sender<WorkerMessage>, JoinHandle<()>)>>,
-    /// Pinned memory buffers (one per worker) for fast PCIe transfers
+    /// Pinned memory buffers (one per worker) for fast PCIe transfers.
+    /// They belong to the last worker's context and must be freed before the
+    /// workers are destroyed (see `Drop for MultiGpuContext`).
     pinned_buffers: Vec<PinnedBuffer>,
     /// Maximum buffer size per worker (in bytes) - kept for future use
     #[allow(dead_code)]
@@ -525,12 +527,22 @@ impl MultiGpuContext {
         // Allocate pinned memory buffers (one per worker)
         // Default: 1 GB per buffer, covers ~111M 8-char words
         let max_buffer_size = 1_000_000_000; // 1 GB per worker
-        let pinned_buffers: Vec<PinnedBuffer> = (0..num_devices)
+        let pinned_buffers: Vec<PinnedBuffer> = match (0..num_devices)
             .map(|_| PinnedBuffer::new(max_buffer_size))
             .collect::<Result<Vec<_>>>()
-            .with_context(|| {
-                format!("Failed to allocate pinned memory for {num_devices} workers")
-            })?;
+            .with_context(|| format!("Failed to allocate pinned memory for {num_devices} workers"))
+        {
+            Ok(buffers) => buffers,
+            Err(e) => {
+                // Stop the worker threads, then leave the creating thread's
+                // context stack as it was found
+                if let Some(mut threads) = worker_threads {
+                    shutdown_worker_threads(&mut threads);
+                }
+                destroy_workers_in_reverse(&mut workers);
+                return Err(e);
+            }
+        };
 
         // Initialize GPU stats (one per device)
         let gpu_stats: Vec<GpuStats> = (0..num_devices).map(|_| GpuStats::new()).collect();
@@ -1171,22 +1183,51 @@ impl MultiGpuContext {
     }
 }
 
+/// Send the shutdown signal to all worker threads and wait for them to exit
+fn shutdown_worker_threads(worker_threads: &mut Vec<(Sender<WorkerMessage>, JoinHandle<()>)>) {
+    // Send shutdown signal to all workers
+    for (sender, _) in worker_threads.iter() {
+        let _ = sender.send(WorkerMessage::Shutdown);
+    }
+
+    // Wait for all workers to exit (with timeout protection)
+    while let Some((_, handle)) = worker_threads.pop() {
+        // Join with timeout - if thread doesn't exit in 5 seconds, it's leaked
+        // This is acceptable for Drop since we're shutting down anyway
+        let _ = handle.join();
+    }
+}
+
+/// Destroy worker contexts in reverse order of creation.
+///
+/// `GpuContext::with_device` pushes each context on the creating thread's
+/// context stack, and `cuCtxDestroy_v2` pops a context only when it is on top.
+/// Destroying in creation order would leave destroyed contexts on the stack.
+fn destroy_workers_in_reverse(workers: &mut Vec<GpuWorker>) {
+    while let Some(worker) = workers.pop() {
+        drop(worker);
+    }
+}
+
 impl Drop for MultiGpuContext {
     fn drop(&mut self) {
         // Gracefully shutdown persistent worker threads
         if let Some(ref mut worker_threads) = self.worker_threads {
-            // Send shutdown signal to all workers
-            for (sender, _) in worker_threads.iter() {
-                let _ = sender.send(WorkerMessage::Shutdown);
-            }
-
-            // Wait for all workers to exit (with timeout protection)
-            while let Some((_, handle)) = worker_threads.pop() {
-                // Join with timeout - if thread doesn't exit in 5 seconds, it's leaked
-                // This is acceptable for Drop since we're shutting down anyway
-                let _ = handle.join();
-            }
+            shutdown_worker_threads(worker_threads);
         }
+
+        // The pinned buffers were allocated while the last worker's context was
+        // current, so they are freed inside that context, before it is destroyed
+        {
+            let _guard = self
+                .workers
+                .last()
+                .and_then(|w| w.context.make_current().ok());
+            self.pinned_buffers.clear();
+        }
+
+        // Then the worker contexts, last created first
+        destroy_workers_in_reverse(&mut self.workers);
     }
 }
 
@@ -1294,6 +1335,50 @@ mod tests {
             Err(e) => {
                 println!("No GPUs available: {e}");
             }
+        }
+    }
+
+    /// Dropping a multi-GPU context on the thread that created it must leave
+    /// that thread's context stack as it was before the creation
+    #[test]
+    fn drop_with_two_workers_restores_the_callers_context() {
+        use cuda_driver_sys::*;
+        unsafe {
+            if cuInit(0) != CUresult::CUDA_SUCCESS {
+                println!("No CUDA driver, skipping");
+                return;
+            }
+            let mut count = 0;
+            if cuDeviceGetCount(&mut count) != CUresult::CUDA_SUCCESS || count < 1 {
+                println!("No CUDA device, skipping");
+                return;
+            }
+            let mut device = 0;
+            assert_eq!(cuDeviceGet(&mut device, 0), CUresult::CUDA_SUCCESS);
+            let mut caller: CUcontext = std::ptr::null_mut();
+            assert_eq!(
+                cuCtxCreate_v2(&mut caller, 0, device),
+                CUresult::CUDA_SUCCESS
+            );
+
+            for devices in [&[0, 0][..], &[0][..]] {
+                let ctx = MultiGpuContext::with_devices(devices).expect("create");
+                assert_eq!(ctx.num_devices(), devices.len());
+                let mut current: CUcontext = std::ptr::null_mut();
+                assert_eq!(cuCtxGetCurrent(&mut current), CUresult::CUDA_SUCCESS);
+                assert_ne!(current, caller, "the workers' context is on top");
+
+                drop(ctx);
+
+                assert_eq!(cuCtxGetCurrent(&mut current), CUresult::CUDA_SUCCESS);
+                assert_eq!(current, caller, "the caller's context is current again");
+                assert_eq!(cuCtxSynchronize(), CUresult::CUDA_SUCCESS);
+            }
+
+            assert_eq!(cuCtxDestroy_v2(caller), CUresult::CUDA_SUCCESS);
+            let mut current: CUcontext = std::ptr::null_mut();
+            assert_eq!(cuCtxGetCurrent(&mut current), CUresult::CUDA_SUCCESS);
+            assert!(current.is_null());
         }
     }
 

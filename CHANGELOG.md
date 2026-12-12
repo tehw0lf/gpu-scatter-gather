@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.12] - 2026-12-12
+
+### Fixed
+- The FFI integration test build command in `CONTRIBUTING.md` passes the CUDA include directory (`-I"${CUDA_PATH:-/usr/local/cuda}/include"`), which `include/wordlist_generator.h` needs for `cuda.h`
+
 ## [1.8.11] - 2026-12-11
 
 ### Fixed

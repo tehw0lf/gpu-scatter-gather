@@ -49,10 +49,13 @@ cargo test
 
 # Run FFI integration tests
 gcc -o test_ffi_integration_simple tests/ffi_integration_simple.c \
-    -I. -L./target/release -lgpu_scatter_gather \
+    -I. -I"${CUDA_PATH:-/usr/local/cuda}/include" \
+    -L./target/release -lgpu_scatter_gather \
     -Wl,-rpath,./target/release
 ./test_ffi_integration_simple
 ```
+
+`include/wordlist_generator.h` includes `<cuda.h>`, so the compiler needs the CUDA toolkit's include directory. `CUDA_PATH` is the CUDA toolkit root (default `/usr/local/cuda`; set it to e.g. `/opt/cuda` on other layouts, see the `CUDA_PATH` entry in [FAQ.md](FAQ.md)).
 
 ## Development Process
 

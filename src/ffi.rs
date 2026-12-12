@@ -127,6 +127,17 @@ unsafe fn handle_to_internal<'a>(gen: *mut WordlistGenerator) -> Option<&'a mut 
 /// An invalid `device_id` returns NULL and sets the error (see `wg_get_error`).
 /// The new context stays current on the calling thread.
 ///
+/// It is pushed on the calling thread's context stack, and `wg_destroy` removes
+/// it from there only when called on that thread while it is the current (top)
+/// context. Such a generator must therefore be destroyed on the thread that
+/// created it, while its context is current there: pop any context pushed after
+/// it first, and destroy several such generators in reverse order of creation.
+/// Otherwise the destroyed context stays on the creating thread's stack, and
+/// once it is current again, driver calls fail with
+/// `CUDA_ERROR_CONTEXT_IS_DESTROYED`.
+/// A caller that cannot guarantee this pops the context itself
+/// (`cuCtxPopCurrent`) right after `wg_create`.
+///
 /// With a non-NULL `ctx` the generator loads its kernels into that context and
 /// allocates its batches in it. `ctx` must be a valid `CUcontext` that outlives
 /// the generator. The caller's current context is restored after each call,
@@ -173,6 +184,11 @@ pub extern "C" fn wg_create(ctx: *mut std::ffi::c_void, device_id: i32) -> *mut 
 }
 
 /// Destroy generator and free all resources
+///
+/// A context that the generator created (`wg_create` with a NULL `ctx`) is
+/// destroyed too. Unless the caller popped it right after `wg_create`, call this
+/// on the thread that created the generator, while that context is current
+/// there (see `wg_create`). A `ctx` provided by the caller is never destroyed.
 ///
 /// # Safety
 /// Safe to call with NULL (no-op)
@@ -1406,6 +1422,47 @@ mod tests {
             assert_eq!(cuCtxSynchronize(), CUresult::CUDA_SUCCESS);
             assert_eq!(cuCtxDestroy_v2(ctx), CUresult::CUDA_SUCCESS);
         }
+    }
+
+    #[test]
+    fn wg_destroy_in_reverse_order_leaves_no_destroyed_context_current() {
+        if wg_get_device_count() == 0 {
+            eprintln!("skipped: no CUDA device");
+            return;
+        }
+        assert_eq!(unsafe { cuInit(0) }, CUresult::CUDA_SUCCESS);
+        let before = current_context();
+
+        let first = wg_create(std::ptr::null_mut(), 0);
+        assert!(!first.is_null(), "{}", last_error());
+        let first_ctx = current_context();
+        let second = wg_create(std::ptr::null_mut(), 0);
+        assert!(!second.is_null(), "{}", last_error());
+        let second_ctx = current_context();
+        assert_ne!(first_ctx, before);
+        assert_ne!(second_ctx, first_ctx);
+
+        // Give each generator a device batch for wg_destroy to free
+        for gen in [first, second] {
+            configure(gen);
+            let mut batch = empty_batch();
+            assert_eq!(wg_generate_batch_device(gen, 0, 9, &mut batch), WG_SUCCESS);
+        }
+        assert_eq!(current_context(), second_ctx);
+
+        wg_destroy(second);
+        assert_eq!(current_context(), first_ctx);
+        assert_eq!(unsafe { cuCtxSynchronize() }, CUresult::CUDA_SUCCESS);
+        wg_destroy(first);
+        assert_eq!(current_context(), before);
+
+        // The thread can still set up and use a context of its own
+        let own = new_caller_context();
+        unsafe {
+            assert_eq!(cuCtxSynchronize(), CUresult::CUDA_SUCCESS);
+            assert_eq!(cuCtxDestroy_v2(own), CUresult::CUDA_SUCCESS);
+        }
+        assert_eq!(current_context(), before);
     }
 
     #[test]

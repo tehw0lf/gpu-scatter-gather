@@ -122,6 +122,10 @@ typedef struct {
  * @return Generator handle, or NULL on error
  *
  * @note If ctx is NULL, library creates and owns a context on device_id; it stays current on the calling thread
+ * @note That context is pushed on the calling thread's context stack, and wg_destroy removes it from there only when called on that thread while it is the current (top) context
+ * @note Such a generator must be destroyed on the thread that created it, while its context is current there: pop any context pushed after it first, and destroy several such generators in reverse order of creation
+ * @note Otherwise the destroyed context stays on the creating thread's stack, and once it is current again, driver calls fail with CUDA_ERROR_CONTEXT_IS_DESTROYED
+ * @note A caller that cannot guarantee this pops the context itself (cuCtxPopCurrent) right after wg_create
  * @note If ctx is NULL and device_id is invalid, returns NULL (see wg_get_error)
  * @note If ctx is provided, device_id is ignored and the device is taken from ctx
  * @note If ctx is provided, caller must keep context alive; the library never destroys it
@@ -143,7 +147,8 @@ wg_handle_t wg_create(CUcontext ctx, int device_id);
  *
  * @note Safe to call with NULL handle (no-op)
  * @note Automatically frees all device memory
- * @note If library created context, destroys it
+ * @note If library created context, destroys it; a context provided by the caller is never destroyed
+ * @note Unless the caller popped a library-created context right after wg_create, call wg_destroy on the thread that created the generator, while that context is current there (see wg_create)
  *
  * Example:
  *   wg_destroy(gen);

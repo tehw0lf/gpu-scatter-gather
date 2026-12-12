@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.12] - 2026-12-12
+
+### Fixed
+- The multi-GPU example in `docs/archive/PHASE5_SUMMARY.md` destroys the generators created with `wg_create(NULL, i)` in reverse order of creation, so that no destroyed context is left current on the thread
+
 ## [1.8.11] - 2026-12-11
 
 ### Fixed

@@ -151,8 +151,10 @@ int main() {
 
     // ... parallel generation ...
 
-    // Cleanup
-    for (int i = 0; i < device_count; i++) {
+    // Cleanup: generators created with a NULL ctx on one thread are destroyed
+    // in reverse order of creation, because each one's context stays on that
+    // thread's context stack
+    for (int i = device_count - 1; i >= 0; i--) {
         wg_destroy(generators[i]);
     }
 

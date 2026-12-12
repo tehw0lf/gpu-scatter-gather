@@ -57,6 +57,8 @@ gcc -o test_ffi_integration_simple tests/ffi_integration_simple.c \
 
 `include/wordlist_generator.h` includes `<cuda.h>`, so the compiler needs the CUDA toolkit's include directory. `CUDA_PATH` is the CUDA toolkit root (default `/usr/local/cuda`; set it to e.g. `/opt/cuda` on other layouts, see the `CUDA_PATH` entry in [FAQ.md](FAQ.md)).
 
+`tests/cross_validation.rs` compares the output with [maskprocessor](https://github.com/hashcat/maskprocessor) and [hashcat](https://github.com/hashcat/hashcat). `./scripts/install_test_tools.sh` builds both under `tools/`, where the tests look first. `tools/` is not tracked, so a second clone or a worktree does not have it; there the tests take `maskprocessor` (or `mp64`, `mp64.bin`) and `hashcat` from `PATH`.
+
 ## Development Process
 
 ### 1. Find or Create an Issue

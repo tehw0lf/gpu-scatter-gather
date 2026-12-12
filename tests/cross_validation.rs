@@ -5,13 +5,45 @@
 
 use gpu_scatter_gather::WordlistGenerator;
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+
+/// Path of an external tool: `local` below the project root (where Cargo.toml
+/// is) if that file exists, otherwise the first of `names` found on `PATH`
+/// that has an execute bit. Falls back to the local path, so that running it
+/// fails.
+fn find_tool(local: &str, names: &[&str]) -> PathBuf {
+    let local = Path::new(env!("CARGO_MANIFEST_DIR")).join(local);
+    if local.is_file() {
+        return local;
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
+        .find(|candidate| is_executable(candidate))
+        .unwrap_or(local)
+}
+
+/// Whether `path` is a file with any execute bit set. This does not check that
+/// the current user is allowed to execute it.
+#[cfg(unix)]
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.metadata()
+        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn is_executable(path: &Path) -> bool {
+    path.is_file()
+}
 
 /// Helper function to run maskprocessor with given charsets and mask
 fn run_maskprocessor(mask: &str, charsets: &HashMap<usize, &str>) -> Result<Vec<u8>, String> {
-    // Find the project root (where Cargo.toml is)
-    let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let mp_path = format!("{manifest_dir}/tools/maskprocessor/src/mp64.bin");
+    let mp_path = find_tool(
+        "tools/maskprocessor/src/mp64.bin",
+        &["maskprocessor", "mp64", "mp64.bin"],
+    );
 
     let mut cmd = Command::new(&mp_path);
 
@@ -39,9 +71,7 @@ fn run_maskprocessor(mask: &str, charsets: &HashMap<usize, &str>) -> Result<Vec<
 
 /// Helper function to run hashcat in stdout mode
 fn run_hashcat_stdout(mask: &str, charsets: &HashMap<usize, &str>) -> Result<Vec<u8>, String> {
-    // Find the project root (where Cargo.toml is)
-    let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let hashcat_path = format!("{manifest_dir}/tools/hashcat/hashcat");
+    let hashcat_path = find_tool("tools/hashcat/hashcat", &["hashcat"]);
 
     let mut cmd = Command::new(&hashcat_path);
     cmd.arg("--stdout");

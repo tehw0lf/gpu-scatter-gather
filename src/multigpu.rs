@@ -1190,10 +1190,9 @@ fn shutdown_worker_threads(worker_threads: &mut Vec<(Sender<WorkerMessage>, Join
         let _ = sender.send(WorkerMessage::Shutdown);
     }
 
-    // Wait for all workers to exit (with timeout protection)
+    // Wait for all workers to exit. `JoinHandle::join` has no timeout: a worker
+    // stuck in a work item blocks this function until it returns.
     while let Some((_, handle)) = worker_threads.pop() {
-        // Join with timeout - if thread doesn't exit in 5 seconds, it's leaked
-        // This is acceptable for Drop since we're shutting down anyway
         let _ = handle.join();
     }
 }

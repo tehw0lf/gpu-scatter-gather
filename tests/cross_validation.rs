@@ -5,13 +5,30 @@
 
 use gpu_scatter_gather::WordlistGenerator;
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+
+/// Path of an external tool: `local` below the project root (where Cargo.toml
+/// is) if that file exists, otherwise the first of `names` found on `PATH`.
+/// Falls back to the local path, which then shows up in the error.
+fn find_tool(local: &str, names: &[&str]) -> PathBuf {
+    let local = Path::new(env!("CARGO_MANIFEST_DIR")).join(local);
+    if local.is_file() {
+        return local;
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
+        .find(|candidate| candidate.is_file())
+        .unwrap_or(local)
+}
 
 /// Helper function to run maskprocessor with given charsets and mask
 fn run_maskprocessor(mask: &str, charsets: &HashMap<usize, &str>) -> Result<Vec<u8>, String> {
-    // Find the project root (where Cargo.toml is)
-    let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let mp_path = format!("{manifest_dir}/tools/maskprocessor/src/mp64.bin");
+    let mp_path = find_tool(
+        "tools/maskprocessor/src/mp64.bin",
+        &["maskprocessor", "mp64", "mp64.bin"],
+    );
 
     let mut cmd = Command::new(&mp_path);
 
@@ -39,9 +56,7 @@ fn run_maskprocessor(mask: &str, charsets: &HashMap<usize, &str>) -> Result<Vec<
 
 /// Helper function to run hashcat in stdout mode
 fn run_hashcat_stdout(mask: &str, charsets: &HashMap<usize, &str>) -> Result<Vec<u8>, String> {
-    // Find the project root (where Cargo.toml is)
-    let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let hashcat_path = format!("{manifest_dir}/tools/hashcat/hashcat");
+    let hashcat_path = find_tool("tools/hashcat/hashcat", &["hashcat"]);
 
     let mut cmd = Command::new(&hashcat_path);
     cmd.arg("--stdout");

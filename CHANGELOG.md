@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.19] - 2026-12-13
+
+### Changed
+- The cross-validation tests take maskprocessor and hashcat from `PATH` if they are not under `tools/`, so that they also run in a checkout without that directory
+
 ## [1.8.18] - 2026-12-13
 
 ### Fixed

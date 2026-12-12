@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Path of an external tool: `local` below the project root (where Cargo.toml
-/// is) if that file exists, otherwise the first of `names` found on `PATH`.
-/// Falls back to the local path, which then shows up in the error.
+/// is) if that file exists, otherwise the first executable of `names` found on
+/// `PATH`. Falls back to the local path, so that running it fails.
 fn find_tool(local: &str, names: &[&str]) -> PathBuf {
     let local = Path::new(env!("CARGO_MANIFEST_DIR")).join(local);
     if local.is_file() {
@@ -19,8 +19,22 @@ fn find_tool(local: &str, names: &[&str]) -> PathBuf {
     let path = std::env::var_os("PATH").unwrap_or_default();
     std::env::split_paths(&path)
         .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
-        .find(|candidate| candidate.is_file())
+        .find(|candidate| is_executable(candidate))
         .unwrap_or(local)
+}
+
+/// Whether `path` is a file that can be executed; like a shell, the `PATH`
+/// search skips files without an execute bit
+#[cfg(unix)]
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.metadata()
+        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn is_executable(path: &Path) -> bool {
+    path.is_file()
 }
 
 /// Helper function to run maskprocessor with given charsets and mask

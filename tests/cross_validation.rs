@@ -9,8 +9,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Path of an external tool: `local` below the project root (where Cargo.toml
-/// is) if that file exists, otherwise the first executable of `names` found on
-/// `PATH`. Falls back to the local path, so that running it fails.
+/// is) if that file exists, otherwise the first of `names` found on `PATH`
+/// that has an execute bit. Falls back to the local path, so that running it
+/// fails.
 fn find_tool(local: &str, names: &[&str]) -> PathBuf {
     let local = Path::new(env!("CARGO_MANIFEST_DIR")).join(local);
     if local.is_file() {
@@ -23,8 +24,8 @@ fn find_tool(local: &str, names: &[&str]) -> PathBuf {
         .unwrap_or(local)
 }
 
-/// Whether `path` is a file that can be executed; like a shell, the `PATH`
-/// search skips files without an execute bit
+/// Whether `path` is a file with any execute bit set. This does not check that
+/// the current user is allowed to execute it.
 #[cfg(unix)]
 fn is_executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;

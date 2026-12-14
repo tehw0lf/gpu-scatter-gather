@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.20] - 2026-12-14
+
+### Fixed
+- The FFI GPU tests skip instead of failing when no CUDA device is visible (`wg_get_device_count()` returns `-1`)
+
 ## [1.8.19] - 2026-12-13
 
 ### Changed

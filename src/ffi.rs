@@ -1360,8 +1360,8 @@ mod tests {
 
     #[test]
     fn wg_create_rejects_invalid_device_id() {
-        if wg_get_device_count() == 0 {
-            eprintln!("skipped: no CUDA device");
+        if wg_get_device_count() <= 0 {
+            eprintln!("skipped: no usable CUDA device");
             return;
         }
         for id in [wg_get_device_count(), -1] {
@@ -1373,8 +1373,8 @@ mod tests {
 
     #[test]
     fn wg_create_with_context_allocates_in_that_context_and_keeps_it_current() {
-        if wg_get_device_count() == 0 {
-            eprintln!("skipped: no CUDA device");
+        if wg_get_device_count() <= 0 {
+            eprintln!("skipped: no usable CUDA device");
             return;
         }
         let ctx = new_caller_context();
@@ -1426,8 +1426,8 @@ mod tests {
 
     #[test]
     fn wg_destroy_in_reverse_order_leaves_no_destroyed_context_current() {
-        if wg_get_device_count() == 0 {
-            eprintln!("skipped: no CUDA device");
+        if wg_get_device_count() <= 0 {
+            eprintln!("skipped: no usable CUDA device");
             return;
         }
         assert_eq!(unsafe { cuInit(0) }, CUresult::CUDA_SUCCESS);
@@ -1467,8 +1467,8 @@ mod tests {
 
     #[test]
     fn wg_create_without_context_works_while_another_context_is_current() {
-        if wg_get_device_count() == 0 {
-            eprintln!("skipped: no CUDA device");
+        if wg_get_device_count() <= 0 {
+            eprintln!("skipped: no usable CUDA device");
             return;
         }
         let gen = wg_create(std::ptr::null_mut(), 0);
@@ -1530,8 +1530,8 @@ mod tests {
 
     #[test]
     fn device_and_stream_batches_use_the_generator_context_while_another_is_current() {
-        if wg_get_device_count() == 0 {
-            eprintln!("skipped: no CUDA device");
+        if wg_get_device_count() <= 0 {
+            eprintln!("skipped: no usable CUDA device");
             return;
         }
         // Generator on a caller context

@@ -315,7 +315,7 @@ pub extern "C" fn wg_get_error() -> *const c_char {
         match e.borrow().as_ref() {
             Some(err) => {
                 // NUL-terminated; owned by the library and valid until the
-                // next error is set on this thread
+                // next error is set on this thread or until the thread exits
                 err.as_ptr()
             }
             None => std::ptr::null(),

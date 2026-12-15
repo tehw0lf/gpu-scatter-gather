@@ -414,7 +414,8 @@ pub extern "C" fn wg_calculate_buffer_size(gen: *mut WordlistGenerator, count: u
 /// # Returns
 /// NUL-terminated error message string, or NULL if no error. The string is
 /// owned by the library (do not free it) and stays valid until the next call
-/// on the same thread that sets an error.
+/// on the same thread that sets an error, or until that thread exits. Do not
+/// pass it to another thread.
 #[no_mangle]
 pub extern "C" fn wg_get_error(_gen: *mut WordlistGenerator) -> *const c_char {
     LAST_ERROR.with(|e| match e.borrow().as_ref() {

@@ -191,7 +191,8 @@ uintptr_t wg_calculate_buffer_size(struct wg_WordlistGenerator *gen, uint64_t co
  * # Returns
  * NUL-terminated error message string, or NULL if no error. The string is
  * owned by the library (do not free it) and stays valid until the next call
- * on the same thread that sets an error.
+ * on the same thread that sets an error, or until that thread exits. Do not
+ * pass it to another thread.
  */
 const char *wg_get_error(struct wg_WordlistGenerator *_gen);
 

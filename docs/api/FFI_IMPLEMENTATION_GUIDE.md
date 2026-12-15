@@ -293,15 +293,18 @@ void wg_destroy(WordlistGenerator* gen);
 
 ```rust
 use std::cell::RefCell;
+use std::ffi::CString;
 
 thread_local! {
-    static LAST_ERROR: RefCell<Option<String>> = RefCell::new(None);
+    static LAST_ERROR: RefCell<Option<CString>> = RefCell::new(None);
 }
 
 /// Set thread-local error message
 fn set_error(msg: String) {
+    // Interior NUL bytes cannot be part of a C string: drop them
+    let c_msg = CString::new(msg.replace('\0', "")).unwrap_or_default();
     LAST_ERROR.with(|e| {
-        *e.borrow_mut() = Some(msg);
+        *e.borrow_mut() = Some(c_msg);
     });
 }
 
@@ -311,8 +314,9 @@ pub extern "C" fn wg_get_error() -> *const c_char {
     LAST_ERROR.with(|e| {
         match e.borrow().as_ref() {
             Some(err) => {
-                // SAFETY: String is valid for 'static lifetime in thread-local
-                err.as_ptr() as *const c_char
+                // NUL-terminated; owned by the library and valid until the
+                // next error is set on this thread
+                err.as_ptr()
             }
             None => std::ptr::null(),
         }

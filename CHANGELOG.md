@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.21] - 2026-12-15
+
+### Fixed
+- `wg_get_error` returns a NUL-terminated string (the message is stored as a `CString`), so C callers can read it as a C string; interior NUL bytes are dropped from the message
+
 ## [1.8.20] - 2026-12-14
 
 ### Fixed

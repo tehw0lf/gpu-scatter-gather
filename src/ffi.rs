@@ -12,6 +12,7 @@ use crate::multigpu::MultiGpuContext;
 use cuda_driver_sys::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ffi::CString;
 use std::os::raw::c_char;
 
 // Error codes (matching C API specification)
@@ -100,12 +101,14 @@ impl Drop for GeneratorInternal {
 
 // Thread-local error storage
 thread_local! {
-    static LAST_ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
+    static LAST_ERROR: RefCell<Option<CString>> = const { RefCell::new(None) };
 }
 
 fn set_error(msg: String) {
+    // Interior NUL bytes cannot be represented in a C string: drop them.
+    let c_msg = CString::new(msg.replace('\0', "")).unwrap_or_default();
     LAST_ERROR.with(|e| {
-        *e.borrow_mut() = Some(msg);
+        *e.borrow_mut() = Some(c_msg);
     });
 }
 
@@ -409,11 +412,14 @@ pub extern "C" fn wg_calculate_buffer_size(gen: *mut WordlistGenerator, count: u
 /// Get last error message for this thread
 ///
 /// # Returns
-/// Error message string, or NULL if no error
+/// NUL-terminated error message string, or NULL if no error. The string is
+/// owned by the library (do not free it) and stays valid until the next call
+/// on the same thread that sets an error, or until that thread exits. Do not
+/// pass it to another thread.
 #[no_mangle]
 pub extern "C" fn wg_get_error(_gen: *mut WordlistGenerator) -> *const c_char {
     LAST_ERROR.with(|e| match e.borrow().as_ref() {
-        Some(err) => err.as_ptr() as *const c_char,
+        Some(err) => err.as_ptr(),
         None => std::ptr::null(),
     })
 }
@@ -1320,10 +1326,47 @@ mod tests {
         assert_eq!(version, env!("CARGO_PKG_VERSION"));
     }
 
+    #[test]
+    fn wg_get_error_returns_nul_terminated_message() {
+        // The String's buffer holds "errXtail" past its length: a pointer to
+        // the raw String bytes would read all of it as a C string.
+        let mut s = String::from("errXtail\0");
+        s.truncate(3);
+        set_error(s);
+        let msg = unsafe { CStr::from_ptr(wg_get_error(std::ptr::null_mut())) };
+        assert_eq!(msg.to_bytes(), b"err");
+    }
+
+    #[test]
+    fn wg_get_error_after_ffi_error_matches_message() {
+        let chars = b"abc";
+        let rc = wg_set_charset(
+            std::ptr::null_mut(),
+            1,
+            chars.as_ptr() as *const c_char,
+            chars.len(),
+        );
+        assert!(rc < 0);
+        let msg = unsafe { CStr::from_ptr(wg_get_error(std::ptr::null_mut())) };
+        assert_eq!(msg.to_bytes(), b"Invalid generator handle");
+    }
+
+    #[test]
+    fn set_error_removes_interior_nul() {
+        set_error("a\0b".to_string());
+        let msg = unsafe { CStr::from_ptr(wg_get_error(std::ptr::null_mut())) };
+        assert_eq!(msg.to_bytes(), b"ab");
+    }
+
     // GPU tests below need a CUDA device; each skips when there is none.
 
     fn last_error() -> String {
-        LAST_ERROR.with(|e| e.borrow().clone().unwrap_or_default())
+        LAST_ERROR.with(|e| {
+            e.borrow()
+                .as_ref()
+                .map(|c| c.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        })
     }
 
     fn new_caller_context() -> CUcontext {

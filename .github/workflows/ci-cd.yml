@@ -31,8 +31,8 @@ jobs:
       build_branch: "build --release --no-default-features"
       build_main: "build --release --no-default-features"
       cargo_publish_flags: "--no-default-features"
-      # Skip CUDA tests in CI
-      test: "test --no-default-features --lib"
+      # Skip CUDA tests in CI; the C header tests need no CUDA
+      test: "test --no-default-features --lib --test c_header_names --test c_header_current"
 
       # Security scanning
       semgrep_rules: "auto"

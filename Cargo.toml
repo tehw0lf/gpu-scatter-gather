@@ -64,6 +64,8 @@ criterion = { version = "0.5", features = ["html_reports"] }
 proptest = "1.5"
 # Temporary files for testing
 tempfile = "3.12"
+# Regenerates the C header so that a test can compare it with the committed one
+cbindgen = "0.26"
 
 [build-dependencies]
 # Build script for CUDA kernel compilation

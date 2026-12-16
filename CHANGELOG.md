@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.22] - 2026-12-16
+
+### Changed
+- CI runs the C header tests (`c_header_names`, `c_header_current`); `c_header_current` fails when the committed `include/wordlist_generator.h` differs from what cbindgen generates from `src/ffi.rs` and `cbindgen.toml`
+
 ## [1.8.21] - 2026-12-15
 
 ### Fixed

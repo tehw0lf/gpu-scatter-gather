@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.23] - 2026-12-17
+
+### Fixed
+- The generated C header's first line names the built library `libgpu_scatter_gather` instead of `libwordlist_generator`
+
 ## [1.8.22] - 2026-12-16
 
 ### Changed

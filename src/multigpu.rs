@@ -545,11 +545,11 @@ impl MultiGpuContext {
 
         // Allocate pinned memory buffers (one per worker)
         // Default: 1 GB per buffer, covers ~111M 8-char words
+        // The allocation runs inside the last worker's context, which is also the
+        // one that frees the buffers (see `Drop for MultiGpuContext`). The guard
+        // covers the whole `collect`, so buffers allocated before a failure are
+        // freed in it too.
         let max_buffer_size = 1_000_000_000; // 1 GB per worker
-                                             // The allocation runs inside the last worker's context, which is also the
-                                             // one that frees the buffers (see `Drop for MultiGpuContext`). The guard
-                                             // covers the whole `collect`, so buffers allocated before a failure are
-                                             // freed in it too.
         let pinned_result = match workers.last().map(|w| w.context.make_current()) {
             Some(Ok(_guard)) => (0..num_devices)
                 .map(|_| PinnedBuffer::new(max_buffer_size))

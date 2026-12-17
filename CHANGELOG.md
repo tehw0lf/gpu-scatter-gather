@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The single-GPU fast paths and the pinned buffer allocation make the worker context current themselves instead of relying on it being current
 
 ### Changed
-- After `wg_multigpu_create`, `wg_multigpu_create_with_devices` and the `MultiGpuContext` constructors, the calling thread's previous context (or none) is current, instead of a worker context
+- After `wg_multigpu_create`, `wg_multigpu_create_with_devices`, the `MultiGpuContext` constructors and `GpuWorker::new` / `GpuWorker::new_with_stream`, the calling thread's previous context (or none) is current, instead of a worker context. A device pointer returned by a worker's `GpuContext` (`generate_batch_device*`) must therefore be copied and freed with that context made current
 
 ## [1.8.24] - 2026-12-17
 

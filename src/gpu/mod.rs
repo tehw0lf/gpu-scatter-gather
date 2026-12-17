@@ -248,6 +248,28 @@ impl GpuContext {
         unsafe { ContextGuard::push(self.context) }
     }
 
+    /// Pop this context off the calling thread's context stack
+    ///
+    /// For a context created by `with_device` that is not meant to stay
+    /// current: `cuCtxCreate_v2` pushes it on the creating thread, and the
+    /// context can only be popped there while it is on top. Afterwards the
+    /// context is made current only by `make_current` guards. Fails
+    /// when the top of the stack is not this context; the context that was
+    /// popped is then pushed back.
+    pub(crate) fn pop_current(&self) -> Result<()> {
+        unsafe {
+            let mut popped = ptr::null_mut();
+            check_cuda(cuCtxPopCurrent_v2(&mut popped))
+                .context("Failed to pop CUDA context from the calling thread")?;
+            if popped != self.context {
+                // Not ours: put it back so the stack is as it was found
+                let _ = cuCtxPushCurrent_v2(popped);
+                anyhow::bail!("The CUDA context on top of the stack is not this generator's");
+            }
+        }
+        Ok(())
+    }
+
     /// Ensure persistent output buffer is allocated with at least the required size.
     /// Reuses existing buffer if large enough, otherwise reallocates.
     ///

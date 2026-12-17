@@ -918,6 +918,9 @@ wg_multigpu_handle_t wg_multigpu_create(void);
 - Generator handle on success
 - `NULL` on error (no CUDA devices available)
 
+**Current context:**
+- The calling thread's current CUDA context is the same after the call as before it. The generator's contexts are never left current.
+
 **Example:**
 ```c
 wg_multigpu_handle_t gen = wg_multigpu_create();
@@ -947,6 +950,9 @@ wg_multigpu_handle_t wg_multigpu_create_with_devices(
 **Returns:**
 - Generator handle on success
 - `NULL` on error
+
+**Current context:**
+- The calling thread's current CUDA context is the same after the call as before it. The generator's contexts are never left current.
 
 **Example:**
 ```c
@@ -1083,7 +1089,7 @@ void wg_multigpu_destroy(wg_multigpu_handle_t gen);
 
 **Notes:**
 - Frees all GPU contexts
-- Thread-safe cleanup
+- May be called on any thread, whatever CUDA context is current there; the current context of that thread is not changed
 - Always call before exit
 
 ---

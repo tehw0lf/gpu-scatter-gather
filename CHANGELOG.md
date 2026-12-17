@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.24] - 2026-12-17
+
+### Fixed
+- `MultiGpuContext::with_devices` and `with_devices_async` start each persistent worker thread on the device id of the worker it belongs to, so a device that fails to initialise in the middle of the list no longer shifts the threads onto the wrong ids (generation failed with "Failed to send work to GPU")
+- Generating a batch with two or more workers no longer uses `ptr::copy_nonoverlapping` for worker 0's copy onto itself, which is undefined behaviour and aborts debug builds
+
 ## [1.8.23] - 2026-12-17
 
 ### Fixed

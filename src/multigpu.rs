@@ -450,9 +450,11 @@ impl MultiGpuContext {
         let worker_threads = if num_devices >= 2 {
             let mut threads = Vec::with_capacity(num_devices);
 
-            for device_id in device_ids.iter().take(num_devices) {
+            // Use the ids of the workers that were created: a device that failed
+            // to initialise is skipped above, so the requested ids no longer line
+            // up with the workers.
+            for device_id in workers.iter().map(GpuWorker::device_id) {
                 let (work_sender, work_receiver) = channel::<WorkerMessage>();
-                let device_id = *device_id;
                 let use_async = async_mode;
 
                 let handle = thread::spawn(move || {
@@ -991,8 +993,10 @@ impl MultiGpuContext {
 
             for (size, _, worker_id) in results {
                 if size > 0 {
-                    // Copy from worker buffer to buffer[0] (fast pinned→pinned memcpy)
-                    std::ptr::copy_nonoverlapping(
+                    // Copy from worker buffer to buffer[0] (fast pinned→pinned memcpy).
+                    // For worker 0 the source is the destination itself, so the ranges
+                    // may overlap (exactly): `copy`, not `copy_nonoverlapping`.
+                    std::ptr::copy(
                         self.pinned_buffers[worker_id].as_ptr(),
                         output_ptr.add(offset),
                         size,
@@ -1166,8 +1170,10 @@ impl MultiGpuContext {
 
             for (size, _, worker_id) in results {
                 if size > 0 {
-                    // Copy from worker buffer to buffer[0] (fast pinned→pinned memcpy)
-                    std::ptr::copy_nonoverlapping(
+                    // Copy from worker buffer to buffer[0] (fast pinned→pinned memcpy).
+                    // For worker 0 the source is the destination itself, so the ranges
+                    // may overlap (exactly): `copy`, not `copy_nonoverlapping`.
+                    std::ptr::copy(
                         self.pinned_buffers[worker_id].as_ptr(),
                         output_ptr.add(offset),
                         size,
@@ -1379,6 +1385,71 @@ mod tests {
             assert_eq!(cuCtxGetCurrent(&mut current), CUresult::CUDA_SUCCESS);
             assert!(current.is_null());
         }
+    }
+
+    /// Number of CUDA devices, or `None` (with a message) when there is no
+    /// driver or device and the test has to skip.
+    fn cuda_device_count_or_skip() -> Option<i32> {
+        use cuda_driver_sys::*;
+        unsafe {
+            if cuInit(0) != CUresult::CUDA_SUCCESS {
+                println!("No CUDA driver, skipping");
+                return None;
+            }
+            let mut count = 0;
+            if cuDeviceGetCount(&mut count) != CUresult::CUDA_SUCCESS || count < 1 {
+                println!("No CUDA device, skipping");
+                return None;
+            }
+            Some(count)
+        }
+    }
+
+    fn assert_two_workers_generate(ctx: &mut MultiGpuContext) {
+        assert_eq!(ctx.num_devices(), 2);
+        assert_eq!(ctx.worker(0).unwrap().device_id(), 0);
+        assert_eq!(ctx.worker(1).unwrap().device_id(), 0);
+
+        let mut charsets = HashMap::new();
+        charsets.insert(1, b"ab".to_vec());
+        let out = ctx
+            .generate_batch(&charsets, &[1, 1], 0, 4, 0)
+            .expect("generate");
+        assert_eq!(out, b"aa\nab\nba\nbb\n");
+    }
+
+    /// A device that fails to initialise in the middle of the list must not
+    /// shift the worker threads onto the wrong device ids
+    #[test]
+    fn failed_middle_device_keeps_worker_threads_on_their_devices() {
+        let Some(count) = cuda_device_count_or_skip() else {
+            return;
+        };
+        // `count` is the first id that is out of range
+        let mut ctx = MultiGpuContext::with_devices(&[0, count, 0]).expect("create");
+        assert_two_workers_generate(&mut ctx);
+    }
+
+    #[test]
+    fn failed_middle_device_keeps_async_worker_threads_on_their_devices() {
+        let Some(count) = cuda_device_count_or_skip() else {
+            return;
+        };
+        let mut ctx = MultiGpuContext::with_devices_async(&[0, count, 0]).expect("create");
+        assert_two_workers_generate(&mut ctx);
+    }
+
+    /// Generating across two workers concatenates worker 0's buffer onto itself
+    #[test]
+    fn two_workers_generate_the_whole_batch() {
+        if cuda_device_count_or_skip().is_none() {
+            return;
+        }
+        let mut ctx = MultiGpuContext::with_devices(&[0, 0]).expect("create");
+        assert_two_workers_generate(&mut ctx);
+        drop(ctx);
+        let mut ctx = MultiGpuContext::with_devices_async(&[0, 0]).expect("create");
+        assert_two_workers_generate(&mut ctx);
     }
 
     #[test]

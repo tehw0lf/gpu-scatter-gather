@@ -985,6 +985,9 @@ unsafe fn multigpu_handle_to_internal<'a>(
 
 /// Create multi-GPU generator using all available devices
 ///
+/// The calling thread's current CUDA context is the same after the call as
+/// before it: the generator's contexts are never left current.
+///
 /// # Returns
 /// Generator handle, or NULL on error
 #[no_mangle]
@@ -1019,6 +1022,9 @@ pub extern "C" fn wg_multigpu_create() -> *mut MultiGpuGenerator {
 /// # Arguments
 /// * `device_ids` - Array of device IDs to use
 /// * `num_devices` - Number of devices in array
+///
+/// The calling thread's current CUDA context is the same after the call as
+/// before it: the generator's contexts are never left current.
 ///
 /// # Returns
 /// Generator handle, or NULL on error
@@ -1298,6 +1304,9 @@ pub extern "C" fn wg_multigpu_get_device_count(gen: *mut MultiGpuGenerator) -> i
 }
 
 /// Destroy multi-GPU generator and free all resources
+///
+/// May be called on any thread, whatever CUDA context is current there; the
+/// current context of that thread and of the creating thread is not changed.
 ///
 /// # Safety
 /// Safe to call with NULL (no-op)
@@ -1638,6 +1647,59 @@ mod tests {
         unsafe {
             assert_eq!(cuCtxDestroy_v2(other), CUresult::CUDA_SUCCESS);
             assert_eq!(cuCtxDestroy_v2(ctx), CUresult::CUDA_SUCCESS);
+        }
+    }
+
+    #[test]
+    fn wg_multigpu_create_leaves_the_current_context_alone() {
+        if wg_get_device_count() <= 0 {
+            eprintln!("skipped: no usable CUDA device");
+            return;
+        }
+        let devices = [0i32];
+        let before = current_context();
+        let gen = wg_multigpu_create_with_devices(devices.as_ptr(), 1);
+        assert!(!gen.is_null(), "{}", last_error());
+        assert_eq!(current_context(), before);
+
+        let caller = new_caller_context();
+        // A caller context pushed on top does not keep a destroyed context alive
+        wg_multigpu_destroy(gen);
+        assert_eq!(current_context(), caller);
+        assert_eq!(unsafe { cuCtxSynchronize() }, CUresult::CUDA_SUCCESS);
+        unsafe {
+            assert_eq!(cuCtxDestroy_v2(caller), CUresult::CUDA_SUCCESS);
+        }
+        assert_eq!(current_context(), before);
+    }
+
+    #[test]
+    fn wg_multigpu_destroy_on_another_thread_leaves_no_destroyed_context() {
+        if wg_get_device_count() <= 0 {
+            eprintln!("skipped: no usable CUDA device");
+            return;
+        }
+        for devices in [&[0i32][..], &[0i32, 0i32][..]] {
+            let before = current_context();
+            let gen = wg_multigpu_create_with_devices(devices.as_ptr(), devices.len() as i32);
+            assert!(!gen.is_null(), "{}", last_error());
+            assert_eq!(current_context(), before);
+
+            let handle = gen as usize;
+            std::thread::spawn(move || wg_multigpu_destroy(handle as *mut MultiGpuGenerator))
+                .join()
+                .unwrap();
+
+            assert_eq!(current_context(), before);
+            if before.is_null() {
+                // Nothing is current, so a destroyed context cannot be either
+                assert_eq!(
+                    unsafe { cuCtxSynchronize() },
+                    CUresult::CUDA_ERROR_INVALID_CONTEXT
+                );
+            } else {
+                assert_eq!(unsafe { cuCtxSynchronize() }, CUresult::CUDA_SUCCESS);
+            }
         }
     }
 }

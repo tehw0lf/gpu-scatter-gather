@@ -382,6 +382,9 @@ int32_t wg_get_device_info(int32_t device_id,
 /**
  * Create multi-GPU generator using all available devices
  *
+ * The calling thread's current CUDA context is the same after the call as
+ * before it: the generator's contexts are never left current.
+ *
  * # Returns
  * Generator handle, or NULL on error
  */
@@ -393,6 +396,9 @@ struct wg_MultiGpuGenerator *wg_multigpu_create(void);
  * # Arguments
  * * `device_ids` - Array of device IDs to use
  * * `num_devices` - Number of devices in array
+ *
+ * The calling thread's current CUDA context is the same after the call as
+ * before it: the generator's contexts are never left current.
  *
  * # Returns
  * Generator handle, or NULL on error
@@ -474,6 +480,9 @@ int32_t wg_multigpu_get_device_count(struct wg_MultiGpuGenerator *gen);
 
 /**
  * Destroy multi-GPU generator and free all resources
+ *
+ * May be called on any thread, whatever CUDA context is current there; the
+ * current context of that thread and of the creating thread is not changed.
  *
  * # Safety
  * Safe to call with NULL (no-op)

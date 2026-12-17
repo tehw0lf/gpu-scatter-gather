@@ -29,3 +29,16 @@ fn header_constants_are_always_prefixed() {
         unprefixed.join("\n")
     );
 }
+
+#[test]
+fn header_names_the_built_library() {
+    let first_line = HEADER.lines().next().unwrap_or_default();
+    assert!(
+        first_line.contains("libgpu_scatter_gather"),
+        "the first line must name the built library `libgpu_scatter_gather`: {first_line}"
+    );
+    assert!(
+        !HEADER.contains("libwordlist_generator"),
+        "the header must not name the library `libwordlist_generator`"
+    );
+}

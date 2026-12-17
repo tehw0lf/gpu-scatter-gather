@@ -1,4 +1,4 @@
-/* libwordlist_generator - Auto-generated C API */
+/* libgpu_scatter_gather - Auto-generated C API */
 
 #ifndef WORDLIST_GENERATOR_H
 #define WORDLIST_GENERATOR_H

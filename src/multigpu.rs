@@ -70,24 +70,92 @@ impl GpuStats {
     }
 }
 
-/// Send-safe wrapper for raw pointer to pinned memory
+/// Send-safe wrapper for raw pointer to pinned memory, with the buffer's size
 ///
 /// SAFETY: This is safe because:
 /// 1. Each worker owns its pinned buffer exclusively
 /// 2. Pointers are never shared between workers
 /// 3. PORTABLE flag ensures multi-context access
-struct SendPtr(*mut u8);
+struct SendPtr {
+    ptr: *mut u8,
+    /// Size of the buffer behind `ptr` in bytes
+    capacity: usize,
+}
 
 unsafe impl Send for SendPtr {}
 
 impl SendPtr {
-    fn new(ptr: *mut u8) -> Self {
-        SendPtr(ptr)
+    fn new(ptr: *mut u8, capacity: usize) -> Self {
+        SendPtr { ptr, capacity }
     }
 
     fn as_mut_ptr(&self) -> *mut u8 {
-        self.0
+        self.ptr
     }
+}
+
+/// Bytes one word of `word_length` characters takes in the output
+fn bytes_per_word(word_length: usize, output_format: i32) -> usize {
+    match output_format {
+        0 => word_length + 1, // WG_FORMAT_NEWLINES
+        1 => word_length + 1, // WG_FORMAT_FIXED_WIDTH
+        2 => word_length,     // WG_FORMAT_PACKED
+        _ => word_length + 1, // fallback
+    }
+}
+
+/// Output size in bytes of `count` words, or an error when it does not fit into
+/// a buffer of `capacity` bytes (also when the size overflows `usize`)
+fn checked_output_size(
+    count: u64,
+    word_length: usize,
+    output_format: i32,
+    capacity: usize,
+) -> Result<usize> {
+    let bytes_per_word = bytes_per_word(word_length, output_format);
+    usize::try_from(count)
+        .ok()
+        .and_then(|count| count.checked_mul(bytes_per_word))
+        .filter(|&size| size <= capacity)
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "Batch too large: {count} words of {bytes_per_word} bytes each exceed the \
+                 buffer capacity of {capacity} bytes, use a smaller batch"
+            )
+        })
+}
+
+/// Check the output of all partitions together, and with it each single one,
+/// against `capacity`
+///
+/// Adaptive partitioning rounds each partition's count, so the sum can differ
+/// from the requested batch size.
+fn check_partitions(
+    partitions: &[KeyspacePartition],
+    word_length: usize,
+    output_format: i32,
+    capacity: usize,
+) -> Result<()> {
+    let total = partitions
+        .iter()
+        .try_fold(0u64, |total, p| total.checked_add(p.count))
+        .context("Batch too large: the partition sizes overflow")?;
+    checked_output_size(total, word_length, output_format, capacity)?;
+    Ok(())
+}
+
+/// The end offset of `size` bytes written at `offset` into a buffer of
+/// `capacity` bytes, or an error when they do not fit
+fn checked_end(offset: usize, size: usize, capacity: usize) -> Result<usize> {
+    offset
+        .checked_add(size)
+        .filter(|&end| end <= capacity)
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "Generated output of {size} bytes at offset {offset} exceeds the buffer \
+                 capacity of {capacity} bytes"
+            )
+        })
 }
 
 /// Work item sent to persistent worker threads
@@ -383,8 +451,7 @@ pub struct MultiGpuContext {
     /// They belong to the last worker's context and must be freed before the
     /// workers are destroyed (see `Drop for MultiGpuContext`).
     pinned_buffers: Vec<PinnedBuffer>,
-    /// Maximum buffer size per worker (in bytes) - kept for future use
-    #[allow(dead_code)]
+    /// Size of each pinned buffer in bytes, the limit for the output of a batch
     max_buffer_size: usize,
     /// Performance statistics per GPU for adaptive load balancing
     gpu_stats: Vec<GpuStats>,
@@ -709,14 +776,12 @@ impl MultiGpuContext {
 
         unsafe {
             // Calculate output size
-            let word_length = mask.len();
-            let bytes_per_word = match output_format {
-                0 => word_length + 1, // WG_FORMAT_NEWLINES
-                1 => word_length + 1, // WG_FORMAT_FIXED_WIDTH
-                2 => word_length,     // WG_FORMAT_PACKED
-                _ => word_length + 1, // fallback
-            };
-            let output_size = partition.count as usize * bytes_per_word;
+            let output_size = checked_output_size(
+                partition.count,
+                mask.len(),
+                output_format,
+                pinned_ptr.capacity,
+            )?;
 
             // Generate batch using device pointer API with optional stream
             let (device_ptr, size) = gpu_ctx.generate_batch_device_stream(
@@ -731,6 +796,12 @@ impl MultiGpuContext {
             // Verify size
             if size != output_size {
                 eprintln!("[WARNING] Size mismatch! expected={output_size}, got={size}");
+            }
+
+            // The copy below writes `size` bytes, so that is what has to fit
+            if let Err(e) = checked_end(0, size, pinned_ptr.capacity) {
+                let _ = cuMemFree_v2(device_ptr);
+                return Err(e);
             }
 
             // Copy directly to pinned memory (FAST! ~2x faster than pageable)
@@ -795,6 +866,12 @@ impl MultiGpuContext {
     /// # Returns
     /// Result from the callback function
     ///
+    /// # Errors
+    /// Returns an error if generation fails. The output of one batch, for all
+    /// GPUs together, is limited by the pinned buffers to 1 000 000 000 bytes:
+    /// a `batch_size` with a larger output is rejected before any work is
+    /// dispatched, and `f` is not called.
+    ///
     /// # Example
     /// ```no_run
     /// use gpu_scatter_gather::multigpu::MultiGpuContext;
@@ -825,6 +902,9 @@ impl MultiGpuContext {
     where
         F: FnOnce(&[u8]) -> R,
     {
+        // All output ends up in one pinned buffer, so it has to fit into one
+        checked_output_size(batch_size, mask.len(), output_format, self.max_buffer_size)?;
+
         if self.async_mode {
             self.generate_batch_with_async(charsets, mask, start_idx, batch_size, output_format, f)
         } else {
@@ -846,6 +926,10 @@ impl MultiGpuContext {
     ///
     /// # Returns
     /// Concatenated output from all GPUs in order
+    ///
+    /// # Errors
+    /// Returns an error if generation fails, or if the output of `batch_size`
+    /// words is larger than 1 000 000 000 bytes, the size of a pinned buffer.
     pub fn generate_batch(
         &mut self,
         charsets: &HashMap<usize, Vec<u8>>,
@@ -894,16 +978,6 @@ impl MultiGpuContext {
         // Fast path for single GPU: use pinned memory, no threading overhead
         if self.num_devices == 1 {
             unsafe {
-                // Calculate output size
-                let word_length = mask.len();
-                let bytes_per_word = match output_format {
-                    0 => word_length + 1, // WG_FORMAT_NEWLINES
-                    1 => word_length + 1, // WG_FORMAT_FIXED_WIDTH
-                    2 => word_length,     // WG_FORMAT_PACKED
-                    _ => word_length + 1, // fallback
-                };
-                let _output_size = batch_size as usize * bytes_per_word;
-
                 // Get pinned buffer pointer
                 let pinned_ptr = self.pinned_buffers[0].as_mut_ptr();
 
@@ -921,6 +995,12 @@ impl MultiGpuContext {
                     std::ptr::null_mut(), // No stream for single GPU
                     output_format,
                 )?;
+
+                // The copy below writes `size` bytes, so that is what has to fit
+                if let Err(e) = checked_end(0, size, self.max_buffer_size) {
+                    let _ = cuMemFree_v2(device_ptr);
+                    return Err(e);
+                }
 
                 // Copy to pinned memory
                 let copy_result =
@@ -951,6 +1031,7 @@ impl MultiGpuContext {
 
         // Partition keyspace across GPUs
         let partitions = self.partition(start_idx, batch_size);
+        check_partitions(&partitions, mask.len(), output_format, self.max_buffer_size)?;
 
         // Get reference to worker threads
         let worker_threads = self
@@ -979,7 +1060,10 @@ impl MultiGpuContext {
                 mask: mask.to_vec(),
                 partition: *partition,
                 output_format,
-                pinned_ptr: SendPtr::new(self.pinned_buffers[gpu_idx].as_mut_ptr()),
+                pinned_ptr: SendPtr::new(
+                    self.pinned_buffers[gpu_idx].as_mut_ptr(),
+                    self.max_buffer_size,
+                ),
                 result_sender: result_tx,
             };
 
@@ -1005,14 +1089,7 @@ impl MultiGpuContext {
 
         // Record performance stats for adaptive load balancing
         for &(size, duration, worker_id) in &results {
-            let word_length = mask.len();
-            let bytes_per_word = match output_format {
-                0 => word_length + 1, // WG_FORMAT_NEWLINES
-                1 => word_length + 1, // WG_FORMAT_FIXED_WIDTH
-                2 => word_length,     // WG_FORMAT_PACKED
-                _ => word_length + 1, // fallback
-            };
-            let words = size / bytes_per_word;
+            let words = size / bytes_per_word(mask.len(), output_format);
             self.gpu_stats[worker_id].record_completion(duration, words as u64);
         }
 
@@ -1026,6 +1103,7 @@ impl MultiGpuContext {
 
             for (size, _, worker_id) in results {
                 if size > 0 {
+                    let end = checked_end(offset, size, self.max_buffer_size)?;
                     // Copy from worker buffer to buffer[0] (fast pinned→pinned memcpy).
                     // For worker 0 the source is the destination itself, so the ranges
                     // may overlap (exactly): `copy`, not `copy_nonoverlapping`.
@@ -1034,7 +1112,7 @@ impl MultiGpuContext {
                         output_ptr.add(offset),
                         size,
                     );
-                    offset += size;
+                    offset = end;
                 }
             }
 
@@ -1079,16 +1157,6 @@ impl MultiGpuContext {
         // Fast path for single GPU: use pinned memory, no threading overhead
         if self.num_devices == 1 {
             unsafe {
-                // Calculate output size
-                let word_length = mask.len();
-                let bytes_per_word = match output_format {
-                    0 => word_length + 1, // WG_FORMAT_NEWLINES
-                    1 => word_length + 1, // WG_FORMAT_FIXED_WIDTH
-                    2 => word_length,     // WG_FORMAT_PACKED
-                    _ => word_length + 1, // fallback
-                };
-                let _output_size = batch_size as usize * bytes_per_word;
-
                 // Get pinned buffer pointer
                 let pinned_ptr = self.pinned_buffers[0].as_mut_ptr();
 
@@ -1106,6 +1174,12 @@ impl MultiGpuContext {
                     std::ptr::null_mut(), // No stream for single GPU
                     output_format,
                 )?;
+
+                // The copy below writes `size` bytes, so that is what has to fit
+                if let Err(e) = checked_end(0, size, self.max_buffer_size) {
+                    let _ = cuMemFree_v2(device_ptr);
+                    return Err(e);
+                }
 
                 // Copy to pinned memory
                 let copy_result =
@@ -1136,6 +1210,7 @@ impl MultiGpuContext {
 
         // Partition keyspace across GPUs
         let partitions = self.partition(start_idx, batch_size);
+        check_partitions(&partitions, mask.len(), output_format, self.max_buffer_size)?;
 
         // Get reference to worker threads
         let worker_threads = self
@@ -1164,7 +1239,10 @@ impl MultiGpuContext {
                 mask: mask.to_vec(),
                 partition: *partition,
                 output_format,
-                pinned_ptr: SendPtr::new(self.pinned_buffers[gpu_idx].as_mut_ptr()),
+                pinned_ptr: SendPtr::new(
+                    self.pinned_buffers[gpu_idx].as_mut_ptr(),
+                    self.max_buffer_size,
+                ),
                 result_sender: result_tx,
             };
 
@@ -1190,14 +1268,7 @@ impl MultiGpuContext {
 
         // Record performance stats for adaptive load balancing
         for &(size, duration, worker_id) in &results {
-            let word_length = mask.len();
-            let bytes_per_word = match output_format {
-                0 => word_length + 1, // WG_FORMAT_NEWLINES
-                1 => word_length + 1, // WG_FORMAT_FIXED_WIDTH
-                2 => word_length,     // WG_FORMAT_PACKED
-                _ => word_length + 1, // fallback
-            };
-            let words = size / bytes_per_word;
+            let words = size / bytes_per_word(mask.len(), output_format);
             self.gpu_stats[worker_id].record_completion(duration, words as u64);
         }
 
@@ -1211,6 +1282,7 @@ impl MultiGpuContext {
 
             for (size, _, worker_id) in results {
                 if size > 0 {
+                    let end = checked_end(offset, size, self.max_buffer_size)?;
                     // Copy from worker buffer to buffer[0] (fast pinned→pinned memcpy).
                     // For worker 0 the source is the destination itself, so the ranges
                     // may overlap (exactly): `copy`, not `copy_nonoverlapping`.
@@ -1219,7 +1291,7 @@ impl MultiGpuContext {
                         output_ptr.add(offset),
                         size,
                     );
-                    offset += size;
+                    offset = end;
                 }
             }
 
@@ -1363,6 +1435,98 @@ mod tests {
         assert_eq!(partition.start_idx, 100);
         assert_eq!(partition.count, 50);
         assert_eq!(partition.end_idx(), 150);
+    }
+
+    // Output size checks
+    #[test]
+    fn output_size_is_bounded_by_the_capacity() {
+        // Newlines, fixed width, packed and the fallback, 8-character words
+        for (format, size) in [(0, 900), (1, 900), (2, 800), (7, 900)] {
+            assert_eq!(checked_output_size(100, 8, format, 1000).unwrap(), size);
+        }
+        assert_eq!(checked_output_size(125, 8, 2, 1000).unwrap(), 1000);
+        let err = checked_output_size(126, 8, 2, 1000).unwrap_err();
+        assert!(err.to_string().contains("capacity of 1000 bytes"), "{err}");
+        // The byte count overflows `usize`, wrapped it would be small
+        assert!(checked_output_size(u64::MAX / 8 + 1, 8, 2, usize::MAX).is_err());
+    }
+
+    #[test]
+    fn partitions_are_bounded_together() {
+        let partitions = |a, b| [KeyspacePartition::new(0, a), KeyspacePartition::new(a, b)];
+        assert!(check_partitions(&partitions(63, 62), 8, 2, 1000).is_ok());
+        // Each one fits, the concatenation does not
+        assert!(check_partitions(&partitions(63, 63), 8, 2, 1000).is_err());
+        assert!(check_partitions(&partitions(u64::MAX, 1), 8, 2, 1000).is_err());
+    }
+
+    #[test]
+    fn copies_are_bounded_by_the_capacity() {
+        assert_eq!(checked_end(600, 400, 1000).unwrap(), 1000);
+        assert!(checked_end(600, 401, 1000).is_err());
+        assert!(checked_end(1, usize::MAX, usize::MAX).is_err());
+    }
+
+    /// Generate `words` packed 8-character words and return the output length
+    fn generate_packed_len(ctx: &mut MultiGpuContext, words: u64) -> Result<usize> {
+        let mut charsets = HashMap::new();
+        charsets.insert(1, b"abcdefghijklmnopqrstuvwxyz".to_vec());
+        ctx.generate_batch_with(&charsets, &[1; 8], 0, words, 2, |data| data.len())
+    }
+
+    fn assert_batch_too_large(ctx: &mut MultiGpuContext, words: u64) {
+        let err = generate_packed_len(ctx, words).expect_err("batch above the capacity");
+        assert!(
+            err.to_string().contains("capacity of 1000000000 bytes"),
+            "{err}"
+        );
+    }
+
+    /// 1.52 GB from two workers: each partition fits into its buffer, the
+    /// concatenation into the first one does not
+    #[test]
+    fn two_workers_reject_a_batch_above_the_capacity() {
+        if cuda_device_count_or_skip().is_none() {
+            return;
+        }
+        for new in [
+            MultiGpuContext::with_devices,
+            MultiGpuContext::with_devices_async,
+        ] {
+            let mut ctx = new(&[0, 0]).expect("create");
+            assert_batch_too_large(&mut ctx, 190_000_000);
+        }
+    }
+
+    /// 1.04 GB from one worker
+    #[test]
+    fn single_worker_rejects_a_batch_above_the_capacity() {
+        if cuda_device_count_or_skip().is_none() {
+            return;
+        }
+        for new in [
+            MultiGpuContext::with_devices,
+            MultiGpuContext::with_devices_async,
+        ] {
+            let mut ctx = new(&[0]).expect("create");
+            assert_batch_too_large(&mut ctx, 130_000_000);
+        }
+    }
+
+    /// 0.96 GB, just below the capacity, is still generated
+    #[test]
+    fn two_workers_generate_a_batch_just_below_the_capacity() {
+        if cuda_device_count_or_skip().is_none() {
+            return;
+        }
+        for new in [
+            MultiGpuContext::with_devices,
+            MultiGpuContext::with_devices_async,
+        ] {
+            let mut ctx = new(&[0, 0]).expect("create");
+            let len = generate_packed_len(&mut ctx, 120_000_000).expect("generate");
+            assert_eq!(len, 960_000_000);
+        }
     }
 
     // Multi-GPU context tests

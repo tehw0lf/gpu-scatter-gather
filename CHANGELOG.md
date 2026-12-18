@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.26] - 2026-12-18
+
+### Fixed
+- `MultiGpuContext::generate_batch_with`, `generate_batch` and `wg_multigpu_generate` return an error for a batch whose output is larger than the 1 000 000 000 byte pinned buffer, instead of writing past it: with two or more workers the process crashed with a segmentation fault, with one worker the copy failed with `CUDA_ERROR_INVALID_VALUE`
+
 ## [1.8.25] - 2026-12-17
 
 ### Fixed

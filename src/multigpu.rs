@@ -914,7 +914,7 @@ impl MultiGpuContext {
 
     /// Generate batch across all GPUs in parallel (optimized version)
     ///
-    /// This is a convenience wrapper around `generate_batch_with` that returns Vec<u8>.
+    /// This is a convenience wrapper around `generate_batch_with` that returns `Vec<u8>`.
     /// For maximum performance (zero-copy), use `generate_batch_with` directly.
     ///
     /// # Arguments

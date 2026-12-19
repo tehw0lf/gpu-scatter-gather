@@ -7,13 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.8.29] - 2026-12-19
+## [1.8.30] - 2026-12-19
 
 ### Changed
 - The doc comment of `wg_multigpu_generate` (and so the generated C header) and the C API specification state the limit of 1 000 000 000 output bytes per call, for all GPUs together, and how a larger `count` is reported
 
 ### Fixed
 - `examples/benchmark_multigpu.rs` keeps each batch within that limit: the 12-character configuration uses 83 333 333 words instead of 100 000 000, whose 1 200 000 000 bytes the multi-GPU run rejected
+
+## [1.8.29] - 2026-12-19
+
+### Fixed
+- A batch of 0 words on a `MultiGpuContext` with a single worker failed with a CUDA error in `generate_batch_with`, `generate_batch` and `wg_multigpu_generate` (`WG_ERROR_CUDA`); it now returns an empty result
 
 ## [1.8.28] - 2026-12-19
 

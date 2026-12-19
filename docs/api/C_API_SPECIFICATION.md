@@ -1050,8 +1050,12 @@ ssize_t wg_multigpu_generate(
 **Returns:**
 - Number of bytes written on success
 - Negative error code on failure
+- `WG_ERROR_CUDA` if the output of `count` words exceeds the per-call limit (see Notes) and the buffer is large enough for it; `wg_get_error()` names the cause
 
 **Notes:**
+- The output of one call, for all GPUs together, is limited to 1 000 000 000 bytes, whatever `buffer_size` is. The output is `count` × bytes per word: word length + 1 for `WG_FORMAT_NEWLINES` and `WG_FORMAT_FIXED_WIDTH`, word length for `WG_FORMAT_PACKED`
+- A larger `count` generates nothing. If `buffer_size` is also too small for `count`, the call returns `WG_ERROR_BUFFER_TOO_SMALL` instead of `WG_ERROR_CUDA`
+- Split larger ranges into several calls, advancing `start_idx` by the `count` of each call
 - Automatically partitions work across GPUs
 - Each GPU processes roughly `count / num_gpus` words
 - Results aggregated in correct order
@@ -1177,7 +1181,7 @@ wg_multigpu_generate(gen, 0, 1000000, buffer, buf_size);  // 1M words
 wg_multigpu_generate(gen, 0, 100000000, buffer, buf_size);  // 100M words
 ```
 
-**Recommendation:** Use batch sizes of at least 10M words per GPU.
+**Recommendation:** Use batch sizes of at least 10M words per GPU, within the limit of 1 000 000 000 output bytes per call for all GPUs together (see `wg_multigpu_generate`). For example, one call returns at most 83 333 333 words of 12 characters in packed format.
 
 #### 2. Prefer Packed Format
 

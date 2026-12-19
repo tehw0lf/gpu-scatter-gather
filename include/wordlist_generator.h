@@ -460,6 +460,16 @@ int32_t wg_multigpu_set_format(struct wg_MultiGpuGenerator *gen, int32_t format)
  *
  * # Returns
  * Number of bytes written, or negative error code
+ *
+ * # Batch size limit
+ * The output of one call, for all GPUs together, is limited to
+ * 1 000 000 000 bytes, whatever `buffer_size` is. The output is `count` times
+ * the bytes per word: word length + 1 for wg_WG_FORMAT_NEWLINES and
+ * wg_WG_FORMAT_FIXED_WIDTH, word length for wg_WG_FORMAT_PACKED. A larger
+ * `count` generates nothing and returns wg_WG_ERROR_CUDA, with the cause in
+ * wg_get_error(); if `buffer_size` is also too small for `count`, the call
+ * returns wg_WG_ERROR_BUFFER_TOO_SMALL instead. Split larger ranges into
+ * several calls.
  */
 intptr_t wg_multigpu_generate(struct wg_MultiGpuGenerator *gen,
                               uint64_t start_idx,

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.28] - 2026-12-19
+
+### Fixed
+- With throughput-based partitioning, `MultiGpuContext::generate_batch_with`, `generate_batch` and `wg_multigpu_generate` could return more words than requested (past the end of the range), write past a caller's buffer of exactly the right size in `wg_multigpu_generate`, or reject a batch that fits the pinned buffer. The partitions now add up to the batch size
+
 ## [1.8.27] - 2026-12-19
 
 ### Added

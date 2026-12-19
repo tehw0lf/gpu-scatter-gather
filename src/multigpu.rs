@@ -741,10 +741,12 @@ impl MultiGpuContext {
 
             // Calculate work for this GPU (proportional to throughput)
             let count = if gpu_id == self.num_devices - 1 {
-                // Last GPU gets remainder to avoid rounding errors
-                total_work.saturating_sub(allocated)
+                // Last GPU gets the remainder, so the counts add up to `total_work`
+                total_work - allocated
             } else {
+                // Rounding up must not hand out more than is still unallocated
                 let count = (total_work as f64 * throughput_fraction).round() as u64;
+                let count = count.min(total_work - allocated);
                 allocated += count;
                 count
             };
@@ -2199,6 +2201,74 @@ mod tests {
             }
             Err(e) => {
                 println!("No GPU available for fallback test: {e}");
+            }
+        }
+    }
+
+    /// Context on one device with mocked, reliable per-worker throughputs, or
+    /// `None` when no device is available. Only usable for partitioning: it
+    /// claims more workers than it has.
+    fn mocked_stats_context(words_per_second: &[u64]) -> Option<MultiGpuContext> {
+        let mut ctx = match MultiGpuContext::with_devices(&[0]) {
+            Ok(ctx) => ctx,
+            Err(e) => {
+                println!("No GPU available for adaptive partition test: {e}");
+                return None;
+            }
+        };
+        ctx.num_devices = words_per_second.len();
+        ctx.gpu_stats = words_per_second
+            .iter()
+            .map(|&words| {
+                let mut stats = GpuStats::new();
+                for _ in 0..3 {
+                    stats.record_completion(Duration::from_secs(1), words);
+                }
+                stats
+            })
+            .collect();
+        Some(ctx)
+    }
+
+    /// Rounded shares of 1.5, 1.5, 0.5 and 0.5 words add up to more than 4
+    #[test]
+    fn adaptive_partition_counts_add_up_to_the_batch() {
+        let Some(ctx) = mocked_stats_context(&[3_000_000, 3_000_000, 1_000_000, 1_000_000]) else {
+            return;
+        };
+        let partitions = ctx.adaptive_partition(0, 4);
+        let counts: Vec<u64> = partitions.iter().map(|p| p.count).collect();
+        assert_eq!(counts, [2, 2, 0, 0]);
+        for pair in partitions.windows(2) {
+            assert_eq!(pair[1].start_idx, pair[0].end_idx());
+        }
+    }
+
+    #[test]
+    fn adaptive_partition_never_exceeds_the_batch() {
+        let ratios: [&[u64]; 3] = [
+            &[3_000_000, 3_000_000, 1_000_000, 1_000_000],
+            &[1_000_000, 1_000_000, 1_000_000],
+            &[5_000_000, 3_000_000],
+        ];
+        for ratio in ratios {
+            let Some(ctx) = mocked_stats_context(ratio) else {
+                return;
+            };
+            for start_idx in [0, 1_000] {
+                for total_work in 0..=64 {
+                    let partitions = ctx.adaptive_partition(start_idx, total_work);
+                    let case = format!("{ratio:?}, {total_work} words from {start_idx}");
+                    assert_eq!(partitions.len(), ratio.len(), "{case}");
+                    let total: u64 = partitions.iter().map(|p| p.count).sum();
+                    assert_eq!(total, total_work, "{case}");
+                    let mut next = start_idx;
+                    for partition in &partitions {
+                        assert_eq!(partition.start_idx, next, "{case}");
+                        next = partition.end_idx();
+                    }
+                    assert_eq!(next, start_idx + total_work, "{case}");
+                }
             }
         }
     }

@@ -265,7 +265,7 @@ impl GpuContext {
     /// For a context created by `with_device` that is not meant to stay
     /// current: `cuCtxCreate_v2` pushes it on the creating thread, and the
     /// context can only be popped there while it is on top. Afterwards the
-    /// context is made current only by `make_current` guards. Fails
+    /// context is made current only by [`ContextGuard`]s. Fails
     /// when the top of the stack is not this context; the context that was
     /// popped is then pushed back.
     pub(crate) fn pop_current(&self) -> Result<()> {

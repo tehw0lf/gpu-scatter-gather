@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.29] - 2026-12-19
+
+### Fixed
+- A batch of 0 words on a `MultiGpuContext` with a single worker failed with a CUDA error in `generate_batch_with`, `generate_batch` and `wg_multigpu_generate` (`WG_ERROR_CUDA`); it now returns an empty result
+
 ## [1.8.28] - 2026-12-19
 
 ### Fixed

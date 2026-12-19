@@ -1181,7 +1181,7 @@ wg_multigpu_generate(gen, 0, 1000000, buffer, buf_size);  // 1M words
 wg_multigpu_generate(gen, 0, 100000000, buffer, buf_size);  // 100M words
 ```
 
-**Recommendation:** Use batch sizes of at least 10M words per GPU, within the limit of 1 000 000 000 output bytes per call for all GPUs together (see `wg_multigpu_generate`). For example, one call returns at most 83 333 333 words of 12 characters in packed format.
+**Recommendation:** Use batch sizes of at least 10M words per GPU where the limit allows it. The limit of 1 000 000 000 output bytes per call for all GPUs together (see `wg_multigpu_generate`) takes precedence: with many GPUs or long words, a batch within it can be less than 10M words per GPU. For example, one call returns at most 83 333 333 words of 12 characters in packed format.
 
 #### 2. Prefer Packed Format
 

@@ -43,7 +43,14 @@ impl GpuStats {
     ///
     /// Uses exponential moving average with alpha=0.2 to smooth estimates
     /// while still being responsive to performance changes.
+    ///
+    /// A sample with 0 words or zero duration (an empty partition) carries no
+    /// throughput information and is ignored.
     fn record_completion(&mut self, duration: Duration, words: u64) {
+        if words == 0 || duration.is_zero() {
+            return;
+        }
+
         self.last_completion_time = duration;
 
         let throughput = words as f64 / duration.as_secs_f64();
@@ -724,8 +731,8 @@ impl MultiGpuContext {
         // Calculate total throughput across all GPUs
         let total_throughput: f64 = self.gpu_stats.iter().map(|s| s.throughput()).sum();
 
-        if total_throughput == 0.0 {
-            // Fallback to static partitioning if no throughput data
+        if !(total_throughput.is_finite() && total_throughput > 0.0) {
+            // Fallback to static partitioning if there is no usable throughput data
             return partition_keyspace(total_work, self.num_devices)
                 .into_iter()
                 .map(|p| KeyspacePartition::new(start_idx + p.start_idx, p.count))
@@ -2075,6 +2082,22 @@ mod tests {
     }
 
     #[test]
+    fn gpu_stats_ignores_samples_without_words_or_time() {
+        let mut stats = GpuStats::new();
+        for _ in 0..3 {
+            stats.record_completion(Duration::from_secs(1), 1_000_000);
+        }
+
+        stats.record_completion(Duration::ZERO, 0);
+        stats.record_completion(Duration::from_secs(1), 0);
+        stats.record_completion(Duration::ZERO, 5);
+
+        assert_eq!(stats.throughput(), 1_000_000.0);
+        assert_eq!(stats.sample_count, 3);
+        assert_eq!(stats.last_completion_time, Duration::from_secs(1));
+    }
+
+    #[test]
     fn test_adaptive_partition_heterogeneous() {
         use std::time::Duration;
 
@@ -2277,6 +2300,57 @@ mod tests {
                     assert_eq!(next, start_idx + total_work, "{case}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn adaptive_partition_falls_back_when_throughput_is_not_finite() {
+        let Some(mut ctx) = mocked_stats_context(&[1_000_000; 4]) else {
+            return;
+        };
+        for estimate in [f64::NAN, f64::INFINITY] {
+            ctx.gpu_stats[2].throughput_estimate = estimate;
+            let partitions = ctx.adaptive_partition(0, 100);
+            let ranges: Vec<(u64, u64)> =
+                partitions.iter().map(|p| (p.start_idx, p.count)).collect();
+            assert_eq!(
+                ranges,
+                [(0, 25), (25, 25), (50, 25), (75, 25)],
+                "{estimate}"
+            );
+        }
+    }
+
+    /// A batch of 1 word on 2 workers leaves the second one an empty partition
+    #[test]
+    fn two_workers_keep_balancing_after_an_empty_partition() {
+        if cuda_device_count_or_skip().is_none() {
+            return;
+        }
+        let mut charsets = HashMap::new();
+        charsets.insert(1, b"ab".to_vec());
+
+        for async_mode in [false, true] {
+            let ctx = if async_mode {
+                MultiGpuContext::with_devices_async(&[0, 0])
+            } else {
+                MultiGpuContext::with_devices(&[0, 0])
+            };
+            let mut ctx = ctx.expect("create");
+            let case = format!("async_mode {async_mode}");
+
+            // Three batches are what `partition` needs to go adaptive
+            for _ in 0..3 {
+                let output = ctx
+                    .generate_batch(&charsets, &[1, 1], 0, 1, 0)
+                    .expect(&case);
+                assert_eq!(output, b"aa\n", "{case}");
+            }
+
+            let throughput = ctx.gpu_stats[1].throughput();
+            assert!(throughput.is_finite(), "{case}: {throughput}");
+            let counts: Vec<u64> = ctx.partition(0, 100).iter().map(|p| p.count).collect();
+            assert_eq!(counts, [50, 50], "{case}");
         }
     }
 

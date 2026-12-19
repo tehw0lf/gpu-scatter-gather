@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.31] - 2026-12-19
+
+### Fixed
+- After a batch that left a worker of a `MultiGpuContext` an empty partition (fewer words than workers, or a small batch in the throughput-based split), throughput-based partitioning could hand every following batch to the last worker; empty partitions no longer count as a throughput sample
+
 ## [1.8.30] - 2026-12-19
 
 ### Changed

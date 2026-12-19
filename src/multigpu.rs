@@ -866,7 +866,9 @@ impl MultiGpuContext {
     /// * `f` - Callback function that processes the data in pinned memory
     ///
     /// # Returns
-    /// Result from the callback function
+    /// Result from the callback function. For a `batch_size` of 0, `f` is called
+    /// with an empty slice; no work is dispatched and `charsets` and `mask` are
+    /// not validated.
     ///
     /// # Errors
     /// Returns an error if generation fails. The output of one batch, for all
@@ -907,6 +909,11 @@ impl MultiGpuContext {
         // All output ends up in one pinned buffer, so it has to fit into one
         checked_output_size(batch_size, mask.len(), output_format, self.max_buffer_size)?;
 
+        // The single-worker paths would ask CUDA for a 0-byte allocation, which fails
+        if batch_size == 0 {
+            return Ok(f(&[]));
+        }
+
         if self.async_mode {
             self.generate_batch_with_async(charsets, mask, start_idx, batch_size, output_format, f)
         } else {
@@ -927,7 +934,7 @@ impl MultiGpuContext {
     /// * `output_format` - Output format (WG_FORMAT_*)
     ///
     /// # Returns
-    /// Concatenated output from all GPUs in order
+    /// Concatenated output from all GPUs in order, empty for a `batch_size` of 0
     ///
     /// # Errors
     /// Returns an error if generation fails, or if the output of `batch_size`
@@ -2270,6 +2277,45 @@ mod tests {
                     assert_eq!(next, start_idx + total_work, "{case}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn single_worker_batch_of_zero_words_is_empty() {
+        let mut charsets = HashMap::new();
+        charsets.insert(1, b"ab".to_vec());
+        let mask = vec![1, 1];
+        for async_mode in [false, true] {
+            let ctx = if async_mode {
+                MultiGpuContext::with_devices_async(&[0])
+            } else {
+                MultiGpuContext::with_devices(&[0])
+            };
+            let mut ctx = match ctx {
+                Ok(ctx) => ctx,
+                Err(e) => {
+                    println!("No GPU available for empty batch test: {e}");
+                    return;
+                }
+            };
+            let case = format!("async_mode {async_mode}");
+
+            let mut called = false;
+            let len = ctx
+                .generate_batch_with(&charsets, &mask, 0, 0, 0, |data| {
+                    called = true;
+                    data.len()
+                })
+                .expect(&case);
+            assert_eq!(len, 0, "{case}");
+            assert!(called, "{case}");
+
+            let output = ctx.generate_batch(&charsets, &mask, 0, 0, 0).expect(&case);
+            assert!(output.is_empty(), "{case}");
+
+            // The context is still usable: 4 words of 2 characters and a newline
+            let output = ctx.generate_batch(&charsets, &mask, 0, 4, 0).expect(&case);
+            assert_eq!(output.len(), 12, "{case}");
         }
     }
 }

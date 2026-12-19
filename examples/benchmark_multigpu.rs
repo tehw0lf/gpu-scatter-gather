@@ -16,6 +16,10 @@ use std::collections::HashMap;
 use std::ptr;
 use std::time::Instant;
 
+/// Largest output in bytes of one `MultiGpuContext` batch, for all GPUs
+/// together: the size of its pinned buffer
+const MAX_BATCH_BYTES: u64 = 1_000_000_000;
+
 fn main() -> Result<()> {
     println!("🚀 GPU Scatter-Gather - MULTI-GPU SCALING Benchmark");
     println!("{}", "=".repeat(70));
@@ -60,7 +64,7 @@ fn main() -> Result<()> {
 
     // Test configurations: (word_length, num_lowercase, num_digits, description, keyspace)
     let test_configs = vec![
-        (8, 4, 4, "?l?l?l?l?d?d?d?d", 26u64.pow(4) * 10u64.pow(4)), // 456,976,000
+        (8, 4, 4, "?l?l?l?l?d?d?d?d", 26u64.pow(4) * 10u64.pow(4)), // 4,569,760,000
         (
             10,
             6,
@@ -74,22 +78,15 @@ fn main() -> Result<()> {
             4,
             "?l?l?l?l?l?l?l?l?d?d?d?d",
             26u64.pow(8) * 10u64.pow(4),
-        ), // 20,863,377,862,720,000
+        ), // 2,088,270,645,760,000
     ];
 
-    // Batch size to test (large enough to saturate multiple GPUs)
-    let batch_size = 100_000_000u64; // 100M words
-
-    println!("{}", "=".repeat(70));
-    println!("BENCHMARK CONFIGURATION");
-    println!("{}", "=".repeat(70));
-    println!(
-        "Batch Size: {} words ({:.2e})",
-        batch_size, batch_size as f64
-    );
-    println!();
-
     for (word_length, num_lower, num_digit, pattern, keyspace) in test_configs {
+        // 100M words (large enough to saturate multiple GPUs), fewer where their
+        // PACKED output would exceed the limit of one multi-GPU batch. The
+        // single-GPU baseline uses the same size, to compare equal work.
+        let batch_size = 100_000_000u64.min(MAX_BATCH_BYTES / word_length as u64);
+
         // Skip if batch size exceeds keyspace
         if batch_size > keyspace {
             println!("⏭  Skipping {word_length}-char passwords: batch exceeds keyspace");
@@ -104,6 +101,10 @@ fn main() -> Result<()> {
         println!(
             "   Total keyspace: {} combinations ({:.2e})",
             keyspace, keyspace as f64
+        );
+        println!(
+            "   Batch Size: {} words ({:.2e})",
+            batch_size, batch_size as f64
         );
         println!();
 

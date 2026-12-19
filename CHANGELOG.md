@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.27] - 2026-12-19
+
+### Added
+- `GpuContext::make_current` is public and returns the public `gpu::ContextGuard`, so a Rust caller can make a context current to copy, free or launch kernels on a device pointer from `generate_batch_device*`, for example on a `MultiGpuContext` worker. The guard restores the previous context on drop, borrows the `GpuContext` and is not `Send`; nested guards must be dropped in reverse order of creation
+
 ## [1.8.26] - 2026-12-18
 
 ### Fixed

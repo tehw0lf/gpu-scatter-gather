@@ -8,6 +8,7 @@ use anyhow::{Context, Result};
 use cuda_driver_sys::*;
 use std::collections::HashMap;
 use std::ffi::CString;
+use std::marker::PhantomData;
 use std::ptr;
 
 /// GPU context for wordlist generation
@@ -243,8 +244,19 @@ impl GpuContext {
 
     /// Make this generator's context current on the calling thread
     ///
-    /// The previous current context is restored when the returned guard is dropped.
-    pub(crate) fn make_current(&self) -> Result<ContextGuard> {
+    /// Use it to copy, free or launch kernels on a device pointer returned by
+    /// [`generate_batch_device`](Self::generate_batch_device) or
+    /// [`generate_batch_device_stream`](Self::generate_batch_device_stream)
+    /// when this context is not current, for example on the workers of a
+    /// [`MultiGpuContext`](crate::multigpu::MultiGpuContext).
+    ///
+    /// The previous current context (or none) is restored when the returned
+    /// guard is dropped. Nested guards must be dropped in reverse order of
+    /// their creation: each drop pops whatever context is on top of the
+    /// calling thread's context stack. The same applies to contexts you push
+    /// or create yourself while a guard is alive: pop them before the guard
+    /// is dropped.
+    pub fn make_current(&self) -> Result<ContextGuard<'_>> {
         unsafe { ContextGuard::push(self.context) }
     }
 
@@ -253,7 +265,7 @@ impl GpuContext {
     /// For a context created by `with_device` that is not meant to stay
     /// current: `cuCtxCreate_v2` pushes it on the creating thread, and the
     /// context can only be popped there while it is on top. Afterwards the
-    /// context is made current only by `make_current` guards. Fails
+    /// context is made current only by [`ContextGuard`]s. Fails
     /// when the top of the stack is not this context; the context that was
     /// popped is then pushed back.
     pub(crate) fn pop_current(&self) -> Result<()> {
@@ -351,6 +363,10 @@ impl GpuContext {
     ///
     /// # Returns
     /// Tuple of (device_pointer, output_size)
+    ///
+    /// The caller is responsible for freeing the returned device pointer. The
+    /// pointer belongs to this generator's context: copy and free it with that
+    /// context current, for example under [`make_current`](Self::make_current).
     ///
     /// # Safety
     /// The `stream` parameter must be a valid CUstream or null.
@@ -549,6 +565,8 @@ impl GpuContext {
     ///
     /// This method generates words directly in GPU memory without copying to host.
     /// The caller is responsible for freeing the returned device pointer.
+    /// The pointer belongs to this generator's context: copy and free it with
+    /// that context current, for example under [`make_current`](Self::make_current).
     ///
     /// Returns: (device_pointer, total_bytes)
     pub fn generate_batch_device(
@@ -690,7 +708,9 @@ impl GpuContext {
         use_columnmajor: bool,
         output_format: i32,
     ) -> Result<Vec<u8>> {
-        let _guard = self.make_current()?;
+        // Not `make_current`: its guard borrows `self`, which is used mutably below
+        // SAFETY: `self.context` stays valid for as long as `self`
+        let _guard = unsafe { ContextGuard::push(self.context)? };
         unsafe {
             // Prepare charset data
             let mut charset_data = Vec::new();
@@ -851,11 +871,28 @@ impl Drop for GpuContext {
 }
 
 /// RAII guard that makes a context current and restores the previous one on drop
-pub(crate) struct ContextGuard {
-    _private: (),
+///
+/// Returned by [`GpuContext::make_current`]. It borrows the [`GpuContext`], so
+/// the context cannot be destroyed while the guard is alive.
+///
+/// The guard is not `Send`: a context stack belongs to a thread, and dropping
+/// the guard on another thread would pop that thread's context.
+///
+/// ```compile_fail
+/// use gpu_scatter_gather::gpu::ContextGuard;
+///
+/// fn assert_send<T: Send>() {}
+/// assert_send::<ContextGuard<'static>>();
+/// ```
+#[must_use = "the context is popped again as soon as the guard is dropped"]
+pub struct ContextGuard<'a> {
+    _ctx: PhantomData<&'a GpuContext>,
+    // `_ctx` alone is not `Send` while `GpuContext` is not `Sync`; this marker
+    // does not depend on that
+    _not_send: PhantomData<*mut ()>,
 }
 
-impl ContextGuard {
+impl ContextGuard<'_> {
     /// Push `context` onto the calling thread's context stack
     ///
     /// # Safety
@@ -865,11 +902,14 @@ impl ContextGuard {
             check_cuda(cuCtxPushCurrent_v2(context))
                 .context("Failed to make CUDA context current")?;
         }
-        Ok(Self { _private: () })
+        Ok(Self {
+            _ctx: PhantomData,
+            _not_send: PhantomData,
+        })
     }
 }
 
-impl Drop for ContextGuard {
+impl Drop for ContextGuard<'_> {
     fn drop(&mut self) {
         unsafe {
             let mut popped = ptr::null_mut();

@@ -286,6 +286,8 @@ size_t wg_calculate_buffer_size(
  * @note Caller must NOT free device pointer
  * @note Device pointer invalidated on next generation
  * @note Returns WG_ERROR_KEYSPACE_OVERFLOW if start_idx+count > keyspace
+ * @note A count of 0 returns WG_SUCCESS with an empty batch: data is 0 and
+ *       total_bytes is 0, and nothing needs to be freed
  *
  * Example:
  *   wg_batch_device_t batch;
@@ -340,6 +342,7 @@ void wg_free_batch_device(
  * @note Buffer must be allocated by caller
  * @note Use wg_calculate_buffer_size() to get required size
  * @note Returns WG_ERROR_BUFFER_TOO_SMALL if buffer too small
+ * @note A count of 0 returns 0 and writes nothing
  *
  * Example:
  *   size_t size = wg_calculate_buffer_size(gen, 1000000);
@@ -379,6 +382,8 @@ ssize_t wg_generate_batch_host(
  *
  * @note Caller must synchronize stream before using batch.data
  * @note Device pointer lifetime same as wg_generate_batch_device()
+ * @note A count of 0 returns WG_SUCCESS with an empty batch: data is 0 and
+ *       total_bytes is 0, and nothing needs to be freed
  *
  * Example:
  *   CUstream stream;

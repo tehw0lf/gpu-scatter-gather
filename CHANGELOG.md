@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.33] - 2026-12-20
+
+### Fixed
+- A batch of 0 words on the single-device API returns an empty result instead of `WG_ERROR_CUDA` / a CUDA error: `wg_generate_batch_host` returns 0, `wg_generate_batch_device` and `wg_generate_batch_stream` return `WG_SUCCESS` with `data` 0 and `total_bytes` 0, and the `GpuContext` methods return an empty `Vec` or `(0, 0)`
+
 ## [1.8.32] - 2026-12-20
 
 ### Fixed

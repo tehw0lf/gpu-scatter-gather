@@ -40,28 +40,28 @@ fn main() -> Result<()> {
 
     // Test configurations: (word_length, num_lowercase, num_digits, description, keyspace)
     let test_configs = vec![
-        (8, 4, 4, "?l?l?l?l?d?d?d?d", 26u64.pow(4) * 10u64.pow(4)), // 4,569,760,000
+        (8, 4, 4, "?l?l?l?l?d?d?d?d", 26u128.pow(4) * 10u128.pow(4)), // 4,569,760,000
         (
             10,
             6,
             4,
             "?l?l?l?l?l?l?d?d?d?d",
-            26u64.pow(6) * 10u64.pow(4),
+            26u128.pow(6) * 10u128.pow(4),
         ), // 3,089,157,760,000
         (
             12,
             8,
             4,
             "?l?l?l?l?l?l?l?l?d?d?d?d",
-            26u64.pow(8) * 10u64.pow(4),
+            26u128.pow(8) * 10u128.pow(4),
         ), // 2,088,270,645,760,000
         (
             16,
             12,
             4,
             "?l?l?l?l?l?l?l?l?l?l?l?l?d?d?d?d",
-            26u64.pow(12) * 10u64.pow(4),
-        ), // ~9.5e16
+            26u128.pow(12) * 10u128.pow(4),
+        ), // 954,289,566,616,821,760,000
     ];
 
     // Batch sizes to test (smaller for longer words due to larger keyspace)
@@ -94,7 +94,7 @@ fn main() -> Result<()> {
 
             for &batch_size in &batch_sizes {
                 // Skip if batch size exceeds keyspace
-                if batch_size > keyspace {
+                if u128::from(batch_size) > keyspace {
                     println!("   Batch: {batch_size:>12} words | SKIPPED (exceeds keyspace)");
                     continue;
                 }

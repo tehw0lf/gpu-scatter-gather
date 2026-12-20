@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.34] - 2026-12-20
+
+### Fixed
+- The 16-character configuration of `examples/benchmark_realistic.rs` no longer overflows `u64` when its keyspace is computed (a panic in the dev profile, a wrong keyspace in release); the keyspace is computed in `u128` and its comment states the actual value
+
 ## [1.8.33] - 2026-12-20
 
 ### Fixed

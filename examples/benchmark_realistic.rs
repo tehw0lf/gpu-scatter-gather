@@ -40,7 +40,7 @@ fn main() -> Result<()> {
 
     // Test configurations: (word_length, num_lowercase, num_digits, description, keyspace)
     let test_configs = vec![
-        (8, 4, 4, "?l?l?l?l?d?d?d?d", 26u64.pow(4) * 10u64.pow(4)), // 456,976,000
+        (8, 4, 4, "?l?l?l?l?d?d?d?d", 26u64.pow(4) * 10u64.pow(4)), // 4,569,760,000
         (
             10,
             6,
@@ -54,7 +54,7 @@ fn main() -> Result<()> {
             4,
             "?l?l?l?l?l?l?l?l?d?d?d?d",
             26u64.pow(8) * 10u64.pow(4),
-        ), // 20,863,377,862,720,000
+        ), // 2,088,270,645,760,000
         (
             16,
             12,

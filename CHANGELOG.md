@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Throughput-based partitioning of a `MultiGpuContext` no longer favours the worker that had the bigger partition in earlier batches: the fixed cost of a work item is fitted separately from the time per word, and adaptive partitioning starts only once a worker has samples of clearly different sizes
+
 ## [1.8.34] - 2026-12-20
 
 ### Fixed

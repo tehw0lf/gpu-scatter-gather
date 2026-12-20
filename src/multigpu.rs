@@ -10,17 +10,52 @@ use std::sync::mpsc::{channel, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+/// Weight every earlier sample keeps when a new one is recorded
+///
+/// 0.8 is the weight the former moving average (`alpha = 0.2`) gave its old
+/// estimate, so a device whose speed changes is followed at the same pace.
+const SAMPLE_DECAY: f64 = 0.8;
+
+/// Smallest coefficient of variation of the sampled word counts for which the
+/// fit is used
+///
+/// Two equally weighted sizes `a` and `2a` give 1/3. Below it the samples are
+/// of (nearly) one size, the fixed cost per work item cannot be told from the
+/// time per word, and the fit is not used.
+const MIN_SIZE_SPREAD: f64 = 0.25;
+
+/// Smallest share of the mean duration that the fitted time per word must
+/// explain (`k * mean_x / mean_y`)
+///
+/// Durations that do not grow with the size give a slope of zero up to rounding
+/// error, which can come out positive and would read as an enormous throughput.
+const MIN_PER_WORD_SHARE: f64 = 1e-9;
+
 /// Performance statistics for a single GPU
 ///
-/// Tracks throughput over time to enable adaptive load balancing
+/// Tracks the duration of work items to enable adaptive load balancing
 /// across heterogeneous GPU configurations.
+///
+/// A work item takes a fixed cost `c` (device allocation, device-to-host copy,
+/// synchronisation) plus a time `k` per word: `duration ~ c + k * words`. A
+/// plain average of `words / duration` would grow with the partition size,
+/// because the fixed cost dominates small partitions, so the model is fitted by
+/// weighted least squares over the samples, each earlier sample weighted by
+/// [`SAMPLE_DECAY`] less with every new one. The throughput is `1 / k`.
 #[derive(Debug, Clone)]
 struct GpuStats {
     /// Last completion time for a work item
     last_completion_time: Duration,
-    /// Estimated throughput in words per second
-    /// Uses exponential moving average for stability
-    throughput_estimate: f64,
+    /// Decayed sum of the sample weights
+    weight: f64,
+    /// Decayed sum of the word counts `x`
+    sum_x: f64,
+    /// Decayed sum of the durations `y` in seconds
+    sum_y: f64,
+    /// Decayed sum of `x * x`
+    sum_xx: f64,
+    /// Decayed sum of `x * y`
+    sum_xy: f64,
     /// Number of samples collected
     sample_count: usize,
 }
@@ -30,22 +65,26 @@ impl GpuStats {
     fn new() -> Self {
         Self {
             last_completion_time: Duration::ZERO,
-            throughput_estimate: 0.0,
+            weight: 0.0,
+            sum_x: 0.0,
+            sum_y: 0.0,
+            sum_xx: 0.0,
+            sum_xy: 0.0,
             sample_count: 0,
         }
     }
 
-    /// Record a completion event and update throughput estimate
+    /// Record a completion event and update the fit
     ///
     /// # Arguments
     /// * `duration` - Time taken to complete the work
     /// * `words` - Number of words generated
     ///
-    /// Uses exponential moving average with alpha=0.2 to smooth estimates
-    /// while still being responsive to performance changes.
+    /// Every earlier sample is weighted by [`SAMPLE_DECAY`] before the new one
+    /// is added, so the fit stays responsive to performance changes.
     ///
     /// A sample with 0 words or zero duration (an empty partition) carries no
-    /// throughput information and is ignored.
+    /// information and is ignored.
     fn record_completion(&mut self, duration: Duration, words: u64) {
         if words == 0 || duration.is_zero() {
             return;
@@ -53,27 +92,55 @@ impl GpuStats {
 
         self.last_completion_time = duration;
 
-        let throughput = words as f64 / duration.as_secs_f64();
-
-        // Exponential moving average: new_estimate = alpha * new + (1 - alpha) * old
-        const ALPHA: f64 = 0.2;
-        self.throughput_estimate = if self.sample_count == 0 {
-            throughput // First sample
-        } else {
-            ALPHA * throughput + (1.0 - ALPHA) * self.throughput_estimate
-        };
+        let x = words as f64;
+        let y = duration.as_secs_f64();
+        self.weight = SAMPLE_DECAY * self.weight + 1.0;
+        self.sum_x = SAMPLE_DECAY * self.sum_x + x;
+        self.sum_y = SAMPLE_DECAY * self.sum_y + y;
+        self.sum_xx = SAMPLE_DECAY * self.sum_xx + x * x;
+        self.sum_xy = SAMPLE_DECAY * self.sum_xy + x * y;
 
         self.sample_count += 1;
     }
 
-    /// Get current throughput estimate
+    /// Fitted `(c, k)`: fixed cost per work item in seconds and time per word in
+    /// seconds
+    ///
+    /// `None` when the fit is not usable: fewer than 2 samples, word counts that
+    /// do not differ clearly (see [`MIN_SIZE_SPREAD`]), or a time per word that
+    /// is not finite, not positive (or only by rounding error, see
+    /// [`MIN_PER_WORD_SHARE`]) or whose inverse is not finite.
+    fn fit(&self) -> Option<(f64, f64)> {
+        if self.sample_count < 2 {
+            return None;
+        }
+        let mean_x = self.sum_x / self.weight;
+        let mean_y = self.sum_y / self.weight;
+        let var_x = self.sum_xx / self.weight - mean_x * mean_x;
+        let cov = self.sum_xy / self.weight - mean_x * mean_y;
+
+        // A NaN fails the comparison and so ends in `None`
+        let spread_ok = var_x >= (MIN_SIZE_SPREAD * mean_x).powi(2);
+        if !spread_ok {
+            return None;
+        }
+        let k = cov / var_x;
+        if !(k.is_finite() && (1.0 / k).is_finite() && k * mean_x > MIN_PER_WORD_SHARE * mean_y) {
+            return None;
+        }
+        let c = mean_y - k * mean_x;
+        Some((c, k))
+    }
+
+    /// Get current throughput estimate in words per second without the fixed
+    /// cost per work item, or 0.0 when there is no usable fit
     fn throughput(&self) -> f64 {
-        self.throughput_estimate
+        self.fit().map_or(0.0, |(_, k)| 1.0 / k)
     }
 
     /// Check if we have enough samples for reliable estimates
     fn has_reliable_estimate(&self) -> bool {
-        self.sample_count >= 3 // Need at least 3 samples
+        self.sample_count >= 3 && self.fit().is_some() // Need at least 3 samples
     }
 }
 
@@ -721,7 +788,8 @@ impl MultiGpuContext {
     /// * `total_work` - Total number of words to generate
     ///
     /// # Returns
-    /// Vector of partitions sized according to GPU throughput estimates
+    /// Vector of partitions sized according to GPU throughput estimates (the
+    /// fitted words per second without the fixed cost per work item)
     ///
     /// # Example
     /// Given 2 GPUs with throughputs 500M/s and 300M/s:
@@ -2022,6 +2090,31 @@ mod tests {
     }
 
     // GpuStats tests
+
+    /// Record an exact sample of the model `duration = fixed + per_word * words`
+    fn record_model(stats: &mut GpuStats, fixed: f64, per_word: f64, words: u64) {
+        let seconds = fixed + per_word * words as f64;
+        stats.record_completion(Duration::from_secs_f64(seconds), words);
+    }
+
+    /// Record samples of two sizes for a device of `words_per_second` without a
+    /// fixed cost: `rate` words in 1 s and `2 * rate` words in 2 s
+    fn record_rate(stats: &mut GpuStats, words_per_second: u64) {
+        for words in [words_per_second, 2 * words_per_second, words_per_second] {
+            stats.record_completion(
+                Duration::from_secs_f64(words as f64 / words_per_second as f64),
+                words,
+            );
+        }
+    }
+
+    fn assert_close(actual: f64, expected: f64, tolerance: f64, what: &str) {
+        assert!(
+            (actual - expected).abs() <= tolerance * expected.abs(),
+            "{what}: {actual} is not within {tolerance} of {expected}"
+        );
+    }
+
     #[test]
     fn test_gpu_stats_new() {
         let stats = GpuStats::new();
@@ -2034,73 +2127,128 @@ mod tests {
     fn test_gpu_stats_single_sample() {
         let mut stats = GpuStats::new();
 
-        // Record: 1,000,000 words in 1 second = 1M words/sec
         stats.record_completion(Duration::from_secs(1), 1_000_000);
 
-        assert_eq!(stats.throughput(), 1_000_000.0);
+        // One sample cannot separate the fixed cost from the time per word
+        assert_eq!(stats.throughput(), 0.0);
         assert_eq!(stats.sample_count, 1);
-        assert!(!stats.has_reliable_estimate()); // Need 3 samples
+        assert!(!stats.has_reliable_estimate());
     }
 
     #[test]
     fn test_gpu_stats_multiple_samples() {
         let mut stats = GpuStats::new();
 
-        // Record 3 samples
-        stats.record_completion(Duration::from_secs(1), 1_000_000); // 1M/s
-        stats.record_completion(Duration::from_secs(1), 900_000); // 0.9M/s
-        stats.record_completion(Duration::from_secs(1), 1_100_000); // 1.1M/s
+        // 1M words/s without a fixed cost, three sizes
+        record_model(&mut stats, 0.0, 1e-6, 1_000_000);
+        record_model(&mut stats, 0.0, 1e-6, 2_000_000);
+        record_model(&mut stats, 0.0, 1e-6, 500_000);
 
         assert_eq!(stats.sample_count, 3);
         assert!(stats.has_reliable_estimate());
-
-        // With ALPHA=0.2, the estimate should be close to the average
-        // but weighted toward recent samples
-        let throughput = stats.throughput();
-        assert!(throughput > 950_000.0 && throughput < 1_050_000.0);
+        assert_close(stats.throughput(), 1_000_000.0, 1e-6, "throughput");
     }
 
     #[test]
-    fn test_gpu_stats_exponential_moving_average() {
+    fn gpu_stats_fit_recovers_fixed_cost_and_time_per_word() {
         let mut stats = GpuStats::new();
+        let (fixed, per_word) = (200e-6, 2e-9);
+        for words in [1_000, 1_000_000, 10_000_000] {
+            record_model(&mut stats, fixed, per_word, words);
+        }
 
-        // First sample
-        stats.record_completion(Duration::from_secs(1), 1_000_000); // 1M/s
-        assert_eq!(stats.throughput(), 1_000_000.0);
+        let (c, k) = stats.fit().expect("fit");
+        assert_close(c, fixed, 1e-6, "fixed cost");
+        assert_close(k, per_word, 1e-6, "time per word");
+        assert_close(stats.throughput(), 1.0 / per_word, 1e-6, "throughput");
+        assert!(stats.has_reliable_estimate());
+    }
 
-        // Second sample: higher throughput
-        stats.record_completion(Duration::from_secs(1), 2_000_000); // 2M/s
+    #[test]
+    fn gpu_stats_rejects_a_non_positive_time_per_word() {
+        // Durations that fall while the size grows
+        let mut falling = GpuStats::new();
+        for (millis, words) in [(30, 1_000), (20, 10_000), (10, 100_000)] {
+            falling.record_completion(Duration::from_millis(millis), words);
+        }
+        // Durations that stay equal while the size grows
+        let mut equal = GpuStats::new();
+        for words in [1_000, 10_000, 100_000] {
+            equal.record_completion(Duration::from_millis(10), words);
+        }
 
-        // EMA: 0.2 * 2M + 0.8 * 1M = 0.4M + 0.8M = 1.2M
-        assert_eq!(stats.throughput(), 1_200_000.0);
+        for (case, stats) in [("falling", falling), ("equal", equal)] {
+            assert_eq!(stats.sample_count, 3, "{case}");
+            assert!(stats.fit().is_none(), "{case}");
+            assert_eq!(stats.throughput(), 0.0, "{case}");
+            assert!(!stats.has_reliable_estimate(), "{case}");
+        }
+    }
 
-        // Third sample: lower throughput
-        stats.record_completion(Duration::from_secs(1), 1_000_000); // 1M/s
+    /// Small partitions of one size are dominated by the fixed cost: the
+    /// throughput they would give differs with the size
+    #[test]
+    fn gpu_stats_small_samples_of_one_size_stay_unreliable() {
+        let (fixed, per_word) = (250e-6, 1e-9);
+        let mut big = GpuStats::new();
+        let mut small = GpuStats::new();
+        for _ in 0..3 {
+            record_model(&mut big, fixed, per_word, 2);
+            record_model(&mut small, fixed, per_word, 1);
+        }
+        assert!(!big.has_reliable_estimate());
+        assert!(!small.has_reliable_estimate());
 
-        // EMA: 0.2 * 1M + 0.8 * 1.2M = 0.2M + 0.96M = 1.16M
-        assert_eq!(stats.throughput(), 1_160_000.0);
+        // One large sample gives both a size spread, and the same speed
+        record_model(&mut big, fixed, per_word, 500_000);
+        record_model(&mut small, fixed, per_word, 500_000);
+        assert!(big.has_reliable_estimate());
+        assert!(small.has_reliable_estimate());
+        assert_close(
+            big.throughput(),
+            small.throughput(),
+            0.01,
+            "throughput of both workers",
+        );
+        assert_close(big.throughput(), 1e9, 0.01, "throughput");
+    }
+
+    #[test]
+    fn gpu_stats_follows_a_change_of_speed() {
+        let mut stats = GpuStats::new();
+        for words in [1_000_000, 2_000_000, 1_000_000, 2_000_000] {
+            record_model(&mut stats, 1e-4, 1e-6, words);
+        }
+        assert_close(stats.throughput(), 1e6, 1e-6, "before");
+
+        // The device becomes twice as slow
+        for words in [1_000_000, 2_000_000, 1_000_000, 2_000_000, 1_000_000] {
+            record_model(&mut stats, 1e-4, 2e-6, words);
+        }
+        let throughput = stats.throughput();
+        assert!(
+            throughput < 700_000.0 && throughput > 500_000.0,
+            "{throughput}"
+        );
     }
 
     #[test]
     fn gpu_stats_ignores_samples_without_words_or_time() {
         let mut stats = GpuStats::new();
-        for _ in 0..3 {
-            stats.record_completion(Duration::from_secs(1), 1_000_000);
-        }
+        record_rate(&mut stats, 1_000_000);
+        let fit = stats.fit().expect("fit");
 
         stats.record_completion(Duration::ZERO, 0);
         stats.record_completion(Duration::from_secs(1), 0);
         stats.record_completion(Duration::ZERO, 5);
 
-        assert_eq!(stats.throughput(), 1_000_000.0);
+        assert_eq!(stats.fit(), Some(fit));
         assert_eq!(stats.sample_count, 3);
         assert_eq!(stats.last_completion_time, Duration::from_secs(1));
     }
 
     #[test]
     fn test_adaptive_partition_heterogeneous() {
-        use std::time::Duration;
-
         // Create a mock multi-GPU context with 2 GPUs
         // We'll manually construct gpu_stats to simulate heterogeneous GPUs
         match MultiGpuContext::with_devices(&[0]) {
@@ -2113,10 +2261,8 @@ mod tests {
                 ctx.num_devices = 2;
 
                 // Record samples to establish throughput
-                for _ in 0..3 {
-                    ctx.gpu_stats[0].record_completion(Duration::from_secs(1), 500_000_000);
-                    ctx.gpu_stats[1].record_completion(Duration::from_secs(1), 300_000_000);
-                }
+                record_rate(&mut ctx.gpu_stats[0], 500_000_000);
+                record_rate(&mut ctx.gpu_stats[1], 300_000_000);
 
                 // Test adaptive partitioning with 800M words
                 let partitions = ctx.adaptive_partition(0, 800_000_000);
@@ -2161,8 +2307,6 @@ mod tests {
 
     #[test]
     fn test_adaptive_partition_balanced() {
-        use std::time::Duration;
-
         // Test with balanced GPUs (same throughput)
         match MultiGpuContext::with_devices(&[0]) {
             Ok(ctx) => {
@@ -2172,10 +2316,8 @@ mod tests {
                 ctx.num_devices = 3;
 
                 // All GPUs: 400M words/s
-                for _ in 0..3 {
-                    for stats in ctx.gpu_stats.iter_mut().take(3) {
-                        stats.record_completion(Duration::from_secs(1), 400_000_000);
-                    }
+                for stats in ctx.gpu_stats.iter_mut().take(3) {
+                    record_rate(stats, 400_000_000);
                 }
 
                 // Test with 1.2B words
@@ -2251,9 +2393,7 @@ mod tests {
             .iter()
             .map(|&words| {
                 let mut stats = GpuStats::new();
-                for _ in 0..3 {
-                    stats.record_completion(Duration::from_secs(1), words);
-                }
+                record_rate(&mut stats, words);
                 stats
             })
             .collect();
@@ -2304,13 +2444,16 @@ mod tests {
     }
 
     #[test]
-    fn adaptive_partition_falls_back_when_throughput_is_not_finite() {
+    fn partition_falls_back_when_a_fit_is_not_finite() {
         let Some(mut ctx) = mocked_stats_context(&[1_000_000; 4]) else {
             return;
         };
+        assert!(ctx.gpu_stats.iter().all(|s| s.has_reliable_estimate()));
         for estimate in [f64::NAN, f64::INFINITY] {
-            ctx.gpu_stats[2].throughput_estimate = estimate;
-            let partitions = ctx.adaptive_partition(0, 100);
+            ctx.gpu_stats[2].sum_xy = estimate;
+            assert_eq!(ctx.gpu_stats[2].throughput(), 0.0, "{estimate}");
+            assert!(!ctx.gpu_stats[2].has_reliable_estimate(), "{estimate}");
+            let partitions = ctx.partition(0, 100);
             let ranges: Vec<(u64, u64)> =
                 partitions.iter().map(|p| (p.start_idx, p.count)).collect();
             assert_eq!(
@@ -2318,6 +2461,40 @@ mod tests {
                 [(0, 25), (25, 25), (50, 25), (75, 25)],
                 "{estimate}"
             );
+        }
+    }
+
+    /// The fixed cost of small work items must not make the worker that had the
+    /// bigger partition look faster and keep it ahead
+    #[test]
+    fn two_workers_keep_the_static_split_after_small_batches() {
+        if cuda_device_count_or_skip().is_none() {
+            return;
+        }
+        let mut charsets = HashMap::new();
+        charsets.insert(1, b"abcdefghij".to_vec());
+        let mask = vec![1; 6];
+
+        for async_mode in [false, true] {
+            let ctx = if async_mode {
+                MultiGpuContext::with_devices_async(&[0, 0])
+            } else {
+                MultiGpuContext::with_devices(&[0, 0])
+            };
+            let mut ctx = ctx.expect("create");
+            let case = format!("async_mode {async_mode}");
+
+            // Static split 2:1 each time
+            for _ in 0..3 {
+                ctx.generate_batch(&charsets, &mask, 0, 3, 0).expect(&case);
+            }
+
+            let counts: Vec<u64> = ctx
+                .partition(0, 1_000_000)
+                .iter()
+                .map(|p| p.count)
+                .collect();
+            assert_eq!(counts, [500_000, 500_000], "{case}");
         }
     }
 

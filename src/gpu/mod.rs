@@ -368,6 +368,9 @@ impl GpuContext {
     /// pointer belongs to this generator's context: copy and free it with that
     /// context current, for example under [`make_current`](Self::make_current).
     ///
+    /// For `batch_size == 0` no CUDA call is made and `(0, 0)` is returned: a
+    /// null device pointer with size 0, which must not be freed.
+    ///
     /// # Safety
     /// The `stream` parameter must be a valid CUstream or null.
     pub unsafe fn generate_batch_device_stream(
@@ -379,6 +382,10 @@ impl GpuContext {
         stream: CUstream,
         output_format: i32,
     ) -> Result<(CUdeviceptr, usize)> {
+        // Empty batch: no allocation, no CUDA call. CUDA rejects a 0-byte allocation.
+        if batch_size == 0 {
+            return Ok((0, 0));
+        }
         let _guard = self.make_current()?;
         unsafe {
             // Prepare charset data
@@ -545,6 +552,10 @@ impl GpuContext {
         batch_size: u64,
         output_format: i32,
     ) -> Result<Vec<u8>> {
+        // Empty batch: nothing to generate or transpose
+        if batch_size == 0 {
+            return Ok(Vec::new());
+        }
         // Generate column-major output on GPU
         let column_major = self.generate_batch_internal(
             charsets,
@@ -569,6 +580,9 @@ impl GpuContext {
     /// that context current, for example under [`make_current`](Self::make_current).
     ///
     /// Returns: (device_pointer, total_bytes)
+    ///
+    /// For `batch_size == 0` no CUDA call is made and `(0, 0)` is returned: a
+    /// null device pointer with size 0, which must not be freed.
     pub fn generate_batch_device(
         &self,
         charsets: &HashMap<usize, Vec<u8>>,
@@ -577,6 +591,10 @@ impl GpuContext {
         batch_size: u64,
         output_format: i32,
     ) -> Result<(CUdeviceptr, usize)> {
+        // Empty batch: no allocation, no CUDA call. CUDA rejects a 0-byte allocation.
+        if batch_size == 0 {
+            return Ok((0, 0));
+        }
         let _guard = self.make_current()?;
         unsafe {
             // Prepare charset data
@@ -708,6 +726,11 @@ impl GpuContext {
         use_columnmajor: bool,
         output_format: i32,
     ) -> Result<Vec<u8>> {
+        // A batch of 0 words is an empty result. CUDA rejects a 0-byte allocation
+        // and a launch with 0 blocks, so return before any CUDA call.
+        if batch_size == 0 {
+            return Ok(Vec::new());
+        }
         // Not `make_current`: its guard borrows `self`, which is used mutably below
         // SAFETY: `self.context` stays valid for as long as `self`
         let _guard = unsafe { ContextGuard::push(self.context)? };
@@ -933,4 +956,58 @@ unsafe fn check_cuda(result: CUresult) -> Result<()> {
         anyhow::bail!("CUDA error: {error_msg}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn batch_of_zero_words_is_empty() {
+        let mut ctx = match GpuContext::new() {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("skipped: no usable CUDA device ({e})");
+                return;
+            }
+        };
+        let mut charsets = HashMap::new();
+        charsets.insert(1usize, b"ab".to_vec());
+        let mask = [1usize, 1usize];
+
+        // Fresh context: no persistent buffer yet
+        let out = ctx.generate_batch(&charsets, &mask, 0, 0, 0).unwrap();
+        assert!(out.is_empty());
+        assert_eq!(
+            ctx.generate_batch(&charsets, &mask, 0, 4, 0).unwrap().len(),
+            12
+        );
+
+        // Buffer allocated: a batch of 0 must not reach the kernel launch
+        assert!(ctx
+            .generate_batch(&charsets, &mask, 0, 0, 0)
+            .unwrap()
+            .is_empty());
+        assert!(ctx
+            .generate_batch_transposed(&charsets, &mask, 0, 0, 0)
+            .unwrap()
+            .is_empty());
+        assert!(ctx
+            .generate_batch_hybrid(&charsets, &mask, 0, 0, 0)
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            ctx.generate_batch_device(&charsets, &mask, 0, 0, 0)
+                .unwrap(),
+            (0, 0)
+        );
+        let stream_result =
+            unsafe { ctx.generate_batch_device_stream(&charsets, &mask, 0, 0, ptr::null_mut(), 0) };
+        assert_eq!(stream_result.unwrap(), (0, 0));
+
+        assert_eq!(
+            ctx.generate_batch(&charsets, &mask, 0, 4, 0).unwrap().len(),
+            12
+        );
+    }
 }

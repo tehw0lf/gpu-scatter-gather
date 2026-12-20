@@ -427,7 +427,8 @@ pub extern "C" fn wg_get_error(_gen: *mut WordlistGenerator) -> *const c_char {
 /// Generate batch and copy to host memory
 ///
 /// # Returns
-/// Number of bytes written, or negative error code
+/// Number of bytes written, or negative error code. A `count` of 0 returns 0
+/// and writes nothing.
 #[no_mangle]
 pub extern "C" fn wg_generate_batch_host(
     gen: *mut WordlistGenerator,
@@ -505,6 +506,9 @@ pub extern "C" fn wg_generate_batch_host(
 ///
 /// # Returns
 /// wg_WG_SUCCESS or error code
+///
+/// A `count` of 0 returns wg_WG_SUCCESS with an empty batch: `data` is 0 and
+/// `total_bytes` is 0, and nothing needs to be freed.
 #[no_mangle]
 pub extern "C" fn wg_generate_batch_device(
     gen: *mut WordlistGenerator,
@@ -549,8 +553,10 @@ pub extern "C" fn wg_generate_batch_device(
 
     match result {
         Ok((device_ptr, total_bytes)) => {
-            // Store device pointer for auto-cleanup
-            internal.current_batch = Some(device_ptr);
+            // Store device pointer for auto-cleanup (none for an empty batch)
+            if device_ptr != 0 {
+                internal.current_batch = Some(device_ptr);
+            }
 
             // Fill batch structure
             let word_length = mask.len();
@@ -631,6 +637,9 @@ pub extern "C" fn wg_free_batch_device(gen: *mut WordlistGenerator, batch: *mut 
 /// # Returns
 /// wg_WG_SUCCESS or error code
 ///
+/// A `count` of 0 returns wg_WG_SUCCESS with an empty batch: `data` is 0 and
+/// `total_bytes` is 0, and nothing needs to be freed.
+///
 /// # Safety
 /// Caller must synchronize stream before using batch.data.
 /// Device pointer lifetime same as wg_generate_batch_device().
@@ -709,8 +718,10 @@ pub extern "C" fn wg_generate_batch_stream(
                 _ => word_length + 1,
             };
 
-            // Store device pointer for auto-cleanup
-            internal.current_batch = Some(device_ptr);
+            // Store device pointer for auto-cleanup (none for an empty batch)
+            if device_ptr != 0 {
+                internal.current_batch = Some(device_ptr);
+            }
 
             // Fill batch info
             unsafe {
@@ -1711,5 +1722,58 @@ mod tests {
                 assert_eq!(unsafe { cuCtxSynchronize() }, CUresult::CUDA_SUCCESS);
             }
         }
+    }
+
+    #[test]
+    fn single_device_batch_of_zero_words_is_empty() {
+        if wg_get_device_count() <= 0 {
+            eprintln!("skipped: no usable CUDA device");
+            return;
+        }
+        let gen = wg_create(std::ptr::null_mut(), 0);
+        assert!(!gen.is_null(), "{}", last_error());
+        configure(gen);
+
+        // Host variant
+        let mut buf = vec![0xAAu8; 64];
+        assert_eq!(
+            wg_generate_batch_host(gen, 0, 0, buf.as_mut_ptr(), buf.len()),
+            0,
+            "{}",
+            last_error()
+        );
+        assert!(buf.iter().all(|&b| b == 0xAA), "nothing may be written");
+
+        // Device and stream variants, after a non-empty batch
+        let mut batch = empty_batch();
+        for use_stream in [false, true] {
+            assert_eq!(wg_generate_batch_device(gen, 0, 9, &mut batch), WG_SUCCESS);
+            assert_ne!(batch.data, 0);
+
+            let rc = if use_stream {
+                wg_generate_batch_stream(gen, std::ptr::null_mut(), 0, 0, &mut batch)
+            } else {
+                wg_generate_batch_device(gen, 0, 0, &mut batch)
+            };
+            assert_eq!(rc, WG_SUCCESS, "{}", last_error());
+            assert_eq!(batch.data, 0);
+            assert_eq!(batch.count, 0);
+            assert_eq!(batch.total_bytes, 0);
+            assert_eq!(batch.word_length, 2);
+            assert_eq!(batch.stride, 3);
+            assert_eq!(batch.format, WG_FORMAT_NEWLINES);
+            let internal = unsafe { handle_to_internal(gen) }.unwrap();
+            assert_eq!(internal.current_batch, None);
+
+            wg_free_batch_device(gen, &mut batch);
+        }
+
+        // A following non-empty host batch still works
+        let mut out = vec![0u8; 64];
+        let n = wg_generate_batch_host(gen, 0, 9, out.as_mut_ptr(), out.len());
+        assert_eq!(n, EXPECTED_WORDS.len() as isize, "{}", last_error());
+        assert_eq!(&out[..n as usize], EXPECTED_WORDS);
+
+        wg_destroy(gen);
     }
 }

@@ -200,7 +200,8 @@ const char *wg_get_error(struct wg_WordlistGenerator *_gen);
  * Generate batch and copy to host memory
  *
  * # Returns
- * Number of bytes written, or negative error code
+ * Number of bytes written, or negative error code. A `count` of 0 returns 0
+ * and writes nothing.
  */
 intptr_t wg_generate_batch_host(struct wg_WordlistGenerator *gen,
                                 uint64_t start_idx,
@@ -222,6 +223,9 @@ intptr_t wg_generate_batch_host(struct wg_WordlistGenerator *gen,
  *
  * # Returns
  * wg_WG_SUCCESS or error code
+ *
+ * A `count` of 0 returns wg_WG_SUCCESS with an empty batch: `data` is 0 and
+ * `total_bytes` is 0, and nothing needs to be freed.
  */
 int32_t wg_generate_batch_device(struct wg_WordlistGenerator *gen,
                                  uint64_t start_idx,
@@ -256,6 +260,9 @@ void wg_free_batch_device(struct wg_WordlistGenerator *gen, struct wg_BatchDevic
  *
  * # Returns
  * wg_WG_SUCCESS or error code
+ *
+ * A `count` of 0 returns wg_WG_SUCCESS with an empty batch: `data` is 0 and
+ * `total_bytes` is 0, and nothing needs to be freed.
  *
  * # Safety
  * Caller must synchronize stream before using batch.data.

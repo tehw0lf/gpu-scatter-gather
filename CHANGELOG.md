@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.32] - 2026-12-20
+
+### Fixed
+- The keyspace comments of the 8- and 12-character configurations in `examples/benchmark_realistic.rs` state the actual keyspace
+
 ## [1.8.31] - 2026-12-19
 
 ### Fixed

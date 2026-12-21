@@ -75,7 +75,8 @@ extern "C" __global__ void generate_words_kernel(
 ) {
     // Shared memory for charset metadata (fast access, ~15 TB/s vs L2 ~2.3 TB/s)
     // The host numbers the charsets of the mask from 0 and rejects more than 512
-    // bytes of charset data, so both fit these arrays (see CharsetTables)
+    // bytes of charset data. For a mask of at most 32 positions, which the C API
+    // enforces, both fit these arrays (see CharsetTables)
     __shared__ int s_charset_sizes[32];    // Max 32 unique charsets
     __shared__ int s_charset_offsets[32];
     __shared__ int s_mask_pattern[32];     // Max 32 character word length

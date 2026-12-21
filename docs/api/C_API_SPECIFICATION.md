@@ -508,8 +508,8 @@ int wg_get_device_count(void);
 int wg_get_device_info(
     int device_id,
     char* name_out,
-    int* compute_cap_major_out,
-    int* compute_cap_minor_out,
+    int32_t* compute_cap_major_out,
+    int32_t* compute_cap_minor_out,
     uint64_t* total_memory_out
 );
 
@@ -893,7 +893,8 @@ gcc -c main.c -I/path/to/gpu-scatter-gather/include \
 gcc main.o -o my_cracker \
     -L/path/to/gpu-scatter-gather/target/release \
     -lgpu_scatter_gather \
-    -lcuda
+    -lcuda \
+    -Wl,-rpath,/path/to/gpu-scatter-gather/target/release
 ```
 
 ---

@@ -94,7 +94,8 @@ gcc -o test test.c \
     -I"${CUDA_PATH:-/usr/local/cuda}/include" \
     -L/path/to/gpu-scatter-gather/target/release \
     -lgpu_scatter_gather \
-    -lcuda
+    -lcuda \
+    -Wl,-rpath,/path/to/gpu-scatter-gather/target/release
 ```
 
 ---

@@ -103,7 +103,7 @@ echo 'export PATH=/usr/local/cuda/bin:$PATH' >> ~/.bashrc
 
 A build that already ran without `nvcc` is not redone on its own. Run `cargo clean -p gpu-scatter-gather` (add `--release` for a release build), then build again.
 
-If linking fails because `libcuda` is not found, set `CUDA_LIBRARY_PATH` to the directory that contains it.
+The linker looks for `libcuda` under `/opt/cuda`, `/usr/local/cuda` and `/usr/local/cuda-*`. For a toolkit elsewhere, set `CUDA_LIBRARY_PATH` to the toolkit root (the directory whose `lib64` holds `libcuda`), not to the library directory itself.
 
 ### The build fails with "sm_70: No such file"
 

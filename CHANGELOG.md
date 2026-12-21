@@ -14,7 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The specification states the lifetime of the `wg_get_error` string as the header does, and it and the header say that multi-GPU callers pass `NULL`
 - The documented CMake, `gcc` and `nvcc` commands name what they need to compile, link and run: the CUDA include directory, `libcuda`, the library directory and an rpath
 - The "CUDA not found" advice names `PATH` (`nvcc`) instead of `CUDA_PATH`, which the Linux build does not read
-- The C examples of `wg_get_device_info` use matching types and format macros, and the C handle declarations and constant names in the guides match the generated header
+- The C examples of `wg_get_device_info` and its declaration in the specification use matching types and format macros
+- The C handle declarations in `FFI_IMPLEMENTATION_GUIDE.md` and `CBINDGEN_SETUP.md` match the generated header, and the C test template in `CONTRIBUTING.md` uses `wg_WG_SUCCESS`
 - The `PATH` hint of `scripts/install_test_tools.sh` names the directory that holds `mp64.bin`
 
 ## [1.8.37] - 2026-12-21

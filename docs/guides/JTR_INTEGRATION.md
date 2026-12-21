@@ -457,6 +457,7 @@ john_register_one(&fmt_rawmd5_gpu_mask);
 
 // Format-specific state
 static struct {
+    CUdevice device;
     wg_WordlistGenerator *gen;
     wg_BatchDevice current_batch;
     uint64_t current_index;
@@ -506,10 +507,9 @@ static void init(struct fmt_main *self)
 {
     // Initialize CUDA
     cuInit(0);
-    CUdevice device;
     CUcontext context;
-    cuDeviceGet(&device, 0);
-    cuDevicePrimaryCtxRetain(&context, device);
+    cuDeviceGet(&gpu_state.device, 0);
+    cuDevicePrimaryCtxRetain(&context, gpu_state.device);
     cuCtxSetCurrent(context);
 
     // Create generator
@@ -549,6 +549,7 @@ static void done(void)
     if (gpu_state.gen) {
         wg_destroy(gpu_state.gen);
         gpu_state.gen = NULL;
+        cuDevicePrimaryCtxRelease(gpu_state.device);
     }
 }
 
@@ -1127,7 +1128,7 @@ if (gpu_state.current_batch.count == 0) {
 - **Generic integration guide:** `docs/guides/INTEGRATION_GUIDE.md`
 - **Hashcat integration:** `docs/guides/HASHCAT_INTEGRATION.md`
 - **C API specification:** `docs/api/C_API_SPECIFICATION.md`
-- **Performance benchmarks:** `docs/benchmarking/PERFORMANCE_COMPARISON.md`
+- **Performance benchmarks:** `docs/benchmarking/COMPETITIVE_RESULTS.md`
 - **John the Ripper docs:** https://www.openwall.com/john/doc/
 
 ---

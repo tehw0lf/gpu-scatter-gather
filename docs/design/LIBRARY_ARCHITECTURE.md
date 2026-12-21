@@ -606,6 +606,8 @@ int main() {
         int gpu_id = omp_get_thread_num();
 
         // Each thread manages one GPU
+        CUdevice device;
+        CUcontext ctx;
         cuDeviceGet(&device, gpu_id);
         cuDevicePrimaryCtxRetain(&ctx, device);
         cuCtxSetCurrent(ctx);
@@ -626,6 +628,7 @@ int main() {
         crack_passwords(batch);
 
         wg_destroy(gen);
+        cuDevicePrimaryCtxRelease(device);
     }
 
     return 0;

@@ -88,16 +88,22 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 
 ### The build fails with "CUDA not found"
 
-**Solution**: Set the `CUDA_PATH` environment variable:
+Without `nvcc`, `cargo build` warns "CUDA toolkit not found. GPU features will be disabled." and compiles no kernels.
+
+**Solution**: Put the toolkit's `bin` directory on `PATH`. On Linux the build finds the toolkit only through `nvcc`; setting `CUDA_PATH` has no effect on it.
 
 ```bash
-export CUDA_PATH=/usr/local/cuda  # Linux
+export PATH=/usr/local/cuda/bin:$PATH  # Linux
 # or
-export CUDA_PATH=/opt/cuda  # Alternative path
+export PATH=/opt/cuda/bin:$PATH  # Alternative path
 
 # Add to ~/.bashrc or ~/.zshrc to make permanent
-echo 'export CUDA_PATH=/usr/local/cuda' >> ~/.bashrc
+echo 'export PATH=/usr/local/cuda/bin:$PATH' >> ~/.bashrc
 ```
+
+A build that already ran without `nvcc` is not redone on its own. Run `cargo clean -p gpu-scatter-gather` (add `--release` for a release build), then build again.
+
+The linker looks for `libcuda` under `/opt/cuda`, `/usr/local/cuda` and `/usr/local/cuda-*`. For a toolkit elsewhere, set `CUDA_LIBRARY_PATH` to the toolkit root (the directory whose `lib64` holds `libcuda`), not to the library directory itself.
 
 ### The build fails with "sm_70: No such file"
 

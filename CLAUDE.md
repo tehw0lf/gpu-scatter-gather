@@ -271,7 +271,7 @@ cargo test
 
 ### Build Issues
 
-**CUDA not found:** Set `CUDA_PATH=/opt/cuda` or install CUDA toolkit
+**CUDA not found:** `nvcc` must be on `PATH` (e.g. `/opt/cuda/bin`), then `cargo clean -p gpu-scatter-gather` (add `--release` for a release build) and rebuild; `build.rs` does not read `CUDA_PATH`
 **PTX compilation fails:** Check `nvcc --version` matches build.rs requirements
 **Link errors:** Ensure `-L./target/release -Wl,-rpath,./target/release`
 

@@ -143,9 +143,10 @@ rustc --version
 
 ### "CUDA not found" during build
 
-**Solution**: Set CUDA path:
+**Solution**: Put the toolkit's `bin` directory (the one with `nvcc`) on `PATH`, discard the build made without it, and rebuild:
 ```bash
-export CUDA_PATH=/usr/local/cuda
+export PATH=/usr/local/cuda/bin:$PATH  # or /opt/cuda/bin
+cargo clean --release -p gpu-scatter-gather
 cargo build --release
 ```
 

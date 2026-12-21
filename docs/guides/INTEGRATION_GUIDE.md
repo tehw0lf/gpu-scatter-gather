@@ -91,9 +91,11 @@ int main() {
 ```bash
 gcc -o test test.c \
     -I/path/to/gpu-scatter-gather/include \
+    -I"${CUDA_PATH:-/usr/local/cuda}/include" \
     -L/path/to/gpu-scatter-gather/target/release \
     -lgpu_scatter_gather \
-    -lcuda
+    -lcuda \
+    -Wl,-rpath,/path/to/gpu-scatter-gather/target/release
 ```
 
 ---
@@ -461,10 +463,17 @@ After:
 **File**: `my_cracker.c`
 
 ```c
-#include <wordlist_generator.h>
 #include <cuda.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+// nvcc compiles this file as C++, and the header declares the C functions
+// without an extern "C" guard of its own. Include <cuda.h> and <stdlib.h>
+// first, outside the block.
+extern "C" {
+#include <wordlist_generator.h>
+}
 
 // MD5 hash kernel (simplified)
 __global__ void md5_kernel(
@@ -574,10 +583,13 @@ cleanup:
 
 **Build**:
 ```bash
-nvcc -o my_cracker my_cracker.c \
+# -x cu: the file contains kernel code
+nvcc -o my_cracker -x cu my_cracker.c \
     -I/path/to/gpu-scatter-gather/include \
     -L/path/to/gpu-scatter-gather/target/release \
-    -lgpu_scatter_gather
+    -lgpu_scatter_gather \
+    -lcuda \
+    -Xlinker -rpath -Xlinker /path/to/gpu-scatter-gather/target/release
 ```
 
 **Run**:

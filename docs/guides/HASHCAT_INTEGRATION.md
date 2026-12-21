@@ -243,6 +243,7 @@ int main(int argc, char **argv) {
 ```bash
 gcc -o hashcat_generator hashcat_generator.c \
     -I../include \
+    -I"${CUDA_PATH:-/usr/local/cuda}/include" \
     -L../target/release \
     -lgpu_scatter_gather \
     -Wl,-rpath,../target/release \
@@ -696,8 +697,10 @@ See `examples/hashcat_pipeline.c` in the repository for a complete, compilable e
 ```bash
 gcc -o hashcat_pipeline hashcat_pipeline.c \
     -I../include \
+    -I"${CUDA_PATH:-/usr/local/cuda}/include" \
     -L../target/release \
     -lgpu_scatter_gather \
+    -lcuda \
     -Wl,-rpath,../target/release \
     -O3
 ```

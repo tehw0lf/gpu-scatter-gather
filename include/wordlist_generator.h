@@ -188,6 +188,9 @@ uintptr_t wg_calculate_buffer_size(struct wg_WordlistGenerator *gen, uint64_t co
 /**
  * Get last error message for this thread
  *
+ * The argument is ignored. Multi-GPU callers pass NULL: a multi-GPU handle
+ * has an incompatible pointer type.
+ *
  * # Returns
  * NUL-terminated error message string, or NULL if no error. The string is
  * owned by the library (do not free it) and stays valid until the next call
@@ -370,11 +373,12 @@ int32_t wg_get_device_count(void);
  * int count = wg_get_device_count();
  * for (int i = 0; i < count; i++) {
  *     char name[256];
- *     int major, minor;
+ *     int32_t major, minor;
  *     uint64_t memory;
  *
  *     if (wg_get_device_info(i, name, &major, &minor, &memory) == wg_WG_SUCCESS) {
- *         printf("Device %d: %s (sm_%d%d, %lu MB)\n",
+ *         // PRId32 and PRIu64 come from <inttypes.h>
+ *         printf("Device %d: %s (sm_%" PRId32 "%" PRId32 ", %" PRIu64 " MB)\n",
  *                i, name, major, minor, memory / (1024*1024));
  *     }
  * }

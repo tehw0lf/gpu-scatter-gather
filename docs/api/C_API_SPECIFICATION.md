@@ -93,7 +93,7 @@ typedef enum {
     WG_ERROR_OUT_OF_MEMORY = -4, /**< Allocation failed */
     WG_ERROR_NOT_CONFIGURED = -5,/**< Generator not configured */
     WG_ERROR_BUFFER_TOO_SMALL = -6,/**< Output buffer too small */
-    WG_ERROR_KEYSPACE_OVERFLOW = -7,/**< Index out of keyspace */
+    WG_ERROR_KEYSPACE_OVERFLOW = -7,/**< Reserved: no function returns it */
 } wg_error_t;
 
 /**
@@ -285,7 +285,11 @@ size_t wg_calculate_buffer_size(
  *
  * @note Caller must NOT free device pointer
  * @note Device pointer invalidated on next generation
- * @note Returns WG_ERROR_KEYSPACE_OVERFLOW if start_idx+count > keyspace
+ * @note The range is not checked against the keyspace: an index past the end
+ *       wraps around (word i is the word at (start_idx + i) % keyspace) and
+ *       the call returns WG_SUCCESS. This holds while start_idx+count is at
+ *       most 2^64; beyond that the 64-bit index itself wraps first. Limit
+ *       the range with wg_keyspace_size() to avoid repeated candidates
  * @note A count of 0 returns WG_SUCCESS with an empty batch: data is 0 and
  *       total_bytes is 0, and nothing needs to be freed
  *
@@ -343,6 +347,7 @@ void wg_free_batch_device(
  * @note Use wg_calculate_buffer_size() to get required size
  * @note Returns WG_ERROR_BUFFER_TOO_SMALL if buffer too small
  * @note A count of 0 returns 0 and writes nothing
+ * @note The range is not checked, see wg_generate_batch_device()
  *
  * Example:
  *   size_t size = wg_calculate_buffer_size(gen, 1000000);
@@ -382,6 +387,7 @@ ssize_t wg_generate_batch_host(
  *
  * @note Caller must synchronize stream before using batch.data
  * @note Device pointer lifetime same as wg_generate_batch_device()
+ * @note The range is not checked, see wg_generate_batch_device()
  * @note A count of 0 returns WG_SUCCESS with an empty batch: data is 0 and
  *       total_bytes is 0, and nothing needs to be freed
  *
@@ -414,11 +420,13 @@ int wg_generate_batch_stream(
 /**
  * Get last error message for this thread
  *
- * @param gen Generator handle
- * @return Error message string, or NULL if no error
+ * @param gen Ignored; multi-GPU callers pass NULL
+ * @return NUL-terminated error message, or NULL if no error
  *
  * @note Thread-local error storage
- * @note String valid until next API call or wg_destroy()
+ * @note The string is owned by the library (do not free it) and stays valid
+ *       until the next call on the same thread that sets an error, or until
+ *       that thread exits. Do not pass it to another thread
  * @note Safe to call with NULL handle
  *
  * Example:
@@ -487,11 +495,12 @@ int wg_get_device_count(void);
  *   int count = wg_get_device_count();
  *   for (int i = 0; i < count; i++) {
  *       char name[256];
- *       int major, minor;
+ *       int32_t major, minor;
  *       uint64_t memory;
  *
  *       if (wg_get_device_info(i, name, &major, &minor, &memory) == WG_SUCCESS) {
- *           printf("Device %d: %s (sm_%d%d, %lu MB)\n",
+ *           // PRId32 and PRIu64 come from <inttypes.h>
+ *           printf("Device %d: %s (sm_%" PRId32 "%" PRId32 ", %" PRIu64 " MB)\n",
  *                  i, name, major, minor, memory / (1024*1024));
  *       }
  *   }
@@ -499,8 +508,8 @@ int wg_get_device_count(void);
 int wg_get_device_info(
     int device_id,
     char* name_out,
-    int* compute_cap_major_out,
-    int* compute_cap_minor_out,
+    int32_t* compute_cap_major_out,
+    int32_t* compute_cap_minor_out,
     uint64_t* total_memory_out
 );
 
@@ -849,18 +858,26 @@ wg_set_format(gen, WG_FORMAT_PACKED);
 ### CMake Example
 
 ```cmake
-find_package(CUDA REQUIRED)
+cmake_minimum_required(VERSION 3.17)
+project(my_cracker C)
+
+# Provides CUDA::cuda_driver (libcuda and the include directory of cuda.h)
+find_package(CUDAToolkit REQUIRED)
+
+set(WG_ROOT /path/to/gpu-scatter-gather)
+find_library(WG_LIBRARY gpu_scatter_gather
+    PATHS ${WG_ROOT}/target/release
+    NO_DEFAULT_PATH REQUIRED)
 
 add_executable(my_cracker main.c)
 
 target_link_libraries(my_cracker
-    gpu_scatter_gather  # Our library
-    ${CUDA_LIBRARIES}
+    ${WG_LIBRARY}
+    CUDA::cuda_driver
 )
 
 target_include_directories(my_cracker PRIVATE
-    ${PROJECT_SOURCE_DIR}/include
-    ${CUDA_INCLUDE_DIRS}
+    ${WG_ROOT}/include
 )
 ```
 
@@ -868,13 +885,16 @@ target_include_directories(my_cracker PRIVATE
 
 ```bash
 # Compile your code
-gcc -c main.c -I/path/to/gpu-scatter-gather/include
+# (wordlist_generator.h includes <cuda.h>; CUDA_PATH is the toolkit root)
+gcc -c main.c -I/path/to/gpu-scatter-gather/include \
+    -I"${CUDA_PATH:-/usr/local/cuda}/include"
 
 # Link with library
 gcc main.o -o my_cracker \
     -L/path/to/gpu-scatter-gather/target/release \
     -lgpu_scatter_gather \
-    -lcuda
+    -lcuda \
+    -Wl,-rpath,/path/to/gpu-scatter-gather/target/release
 ```
 
 ---
@@ -907,6 +927,16 @@ The multi-GPU API automatically:
  * Opaque handle to multi-GPU generator
  */
 typedef struct MultiGpuGenerator* wg_multigpu_handle_t;
+```
+
+### Multi-GPU Errors
+
+The multi-GPU functions report errors through the same `wg_get_error()`. It takes a single-GPU handle type and ignores the argument, so pass `NULL`; passing a multi-GPU handle is an incompatible pointer type.
+
+```c
+if (wg_multigpu_set_mask(gen, mask, 8) != WG_SUCCESS) {
+    fprintf(stderr, "Error: %s\n", wg_get_error(NULL));
+}
 ```
 
 ### Multi-GPU Functions
@@ -1061,6 +1091,7 @@ ssize_t wg_multigpu_generate(
 - The output of one call, for all GPUs together, is limited to 1 000 000 000 bytes, whatever `buffer_size` is. The output is `count` × bytes per word: word length + 1 for `WG_FORMAT_NEWLINES` and `WG_FORMAT_FIXED_WIDTH`, word length for `WG_FORMAT_PACKED`
 - A larger `count` generates nothing. If `buffer_size` is also too small for `count`, the call returns `WG_ERROR_BUFFER_TOO_SMALL` instead of `WG_ERROR_CUDA`
 - Split larger ranges into several calls, advancing `start_idx` by the `count` of each call
+- The range is not checked against the keyspace, see `wg_generate_batch_device`
 - Automatically partitions work across GPUs
 - Each GPU processes roughly `count / num_gpus` words
 - Results aggregated in correct order

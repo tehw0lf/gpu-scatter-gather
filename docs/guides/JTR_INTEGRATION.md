@@ -328,6 +328,7 @@ int main(int argc, char **argv) {
 ```bash
 gcc -o jtr_generator jtr_generator.c \
     -I../include \
+    -I"${CUDA_PATH:-/usr/local/cuda}/include" \
     -L../target/release \
     -lgpu_scatter_gather \
     -Wl,-rpath,../target/release \
@@ -712,12 +713,17 @@ struct fmt_main fmt_rawmd5_gpu_mask = {
 **Makefile additions:**
 ```makefile
 # Add to John's Makefile
-CUDA_LIBS = -L/path/to/gpu-scatter-gather/target/release -lgpu_scatter_gather
-CUDA_INCLUDES = -I/path/to/gpu-scatter-gather/include
+CUDA_PATH ?= /usr/local/cuda
+CUDA_LIBS = -L/path/to/gpu-scatter-gather/target/release -lgpu_scatter_gather -lcuda \
+    -Wl,-rpath,/path/to/gpu-scatter-gather/target/release
+CUDA_INCLUDES = -I/path/to/gpu-scatter-gather/include -I$(CUDA_PATH)/include
+
+# Compile the format with the include directories
+fmt_rawmd5_gpu_mask.o: CFLAGS += $(CUDA_INCLUDES)
 
 # Link the format
 john: ... fmt_rawmd5_gpu_mask.o
-    $(CC) $(LDFLAGS) ... fmt_rawmd5_gpu_mask.o ... $(CUDA_LIBS) -o john
+	$(CC) $(LDFLAGS) ... fmt_rawmd5_gpu_mask.o ... $(CUDA_LIBS) -o john
 ```
 
 ### Usage
@@ -1021,6 +1027,7 @@ See `examples/jtr_external_mode.c` in the repository for:
 ```bash
 gcc -o jtr_external_mode jtr_external_mode.c \
     -I../include \
+    -I"${CUDA_PATH:-/usr/local/cuda}/include" \
     -L../target/release \
     -lgpu_scatter_gather \
     -Wl,-rpath,../target/release \

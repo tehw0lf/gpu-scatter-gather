@@ -41,7 +41,7 @@ Unacceptable behavior includes harassment, discrimination, or malicious use of t
 git clone https://github.com/YOUR_USERNAME/gpu-scatter-gather
 cd gpu-scatter-gather
 
-# Build the project
+# Build the project (nvcc must be on PATH, e.g. /usr/local/cuda/bin)
 cargo build --release
 
 # Run tests
@@ -55,7 +55,7 @@ gcc -o test_ffi_integration_simple tests/ffi_integration_simple.c \
 ./test_ffi_integration_simple
 ```
 
-`include/wordlist_generator.h` includes `<cuda.h>`, so the compiler needs the CUDA toolkit's include directory. `CUDA_PATH` is the CUDA toolkit root (default `/usr/local/cuda`; set it to e.g. `/opt/cuda` on other layouts, see the `CUDA_PATH` entry in [FAQ.md](FAQ.md)).
+`include/wordlist_generator.h` includes `<cuda.h>`, so the compiler needs the CUDA toolkit's include directory. `CUDA_PATH` is the CUDA toolkit root (default `/usr/local/cuda`; set it to e.g. `/opt/cuda` on other layouts). It only serves this `gcc` command: `cargo build` finds the toolkit through `nvcc` on `PATH`, see the "CUDA not found" entry in [FAQ.md](FAQ.md).
 
 `tests/cross_validation.rs` compares the output with [maskprocessor](https://github.com/hashcat/maskprocessor) and [hashcat](https://github.com/hashcat/hashcat). `./scripts/install_test_tools.sh` builds both under `tools/`, where the tests look first. `tools/` is not tracked, so a second clone or a worktree does not have it; there the tests take `maskprocessor` (or `mp64`, `mp64.bin`) and `hashcat` from `PATH`.
 
@@ -250,7 +250,7 @@ FFI changes require C integration tests:
 int main() {
     // Test FFI function
     int result = wg_function(...);
-    assert(result == WG_SUCCESS);
+    assert(result == wg_WG_SUCCESS);
     return 0;
 }
 ```

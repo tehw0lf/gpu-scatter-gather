@@ -248,7 +248,9 @@ extern "C" {
 /**
  * Opaque handle to wordlist generator
  */
-typedef struct WordlistGenerator WordlistGenerator;
+typedef struct wg_WordlistGenerator {
+    uint8_t _private[0];
+} wg_WordlistGenerator;
 
 /**
  * Output format modes
@@ -300,17 +302,17 @@ typedef struct {
  * # Returns
  * Generator handle, or NULL on error
  */
-WordlistGenerator *wg_create(void *ctx, int32_t device_id);
+struct wg_WordlistGenerator *wg_create(void *ctx, int32_t device_id);
 
 /**
  * Destroy generator and free resources
  */
-void wg_destroy(WordlistGenerator *gen);
+void wg_destroy(struct wg_WordlistGenerator *gen);
 
 /**
  * Set charset
  */
-int32_t wg_set_charset(WordlistGenerator *gen,
+int32_t wg_set_charset(struct wg_WordlistGenerator *gen,
                        int32_t charset_id,
                        const char *chars,
                        size_t len);
@@ -382,7 +384,7 @@ sys_includes = ["cuda.h"]
 #include "include/wordlist_generator.h"
 
 int main() {
-    WordlistGenerator* gen = wg_create(NULL, 0);
+    struct wg_WordlistGenerator *gen = wg_create(NULL, 0);
     wg_destroy(gen);
     return 0;
 }

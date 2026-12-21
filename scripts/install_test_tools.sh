@@ -104,7 +104,7 @@ echo
 echo "Tools installed in: ${TOOLS_DIR}"
 echo
 echo "To use these tools, add them to your PATH:"
-echo "  export PATH=\"${TOOLS_DIR}/maskprocessor:\${PATH}\""
+echo "  export PATH=\"${TOOLS_DIR}/maskprocessor/src:\${PATH}\""
 echo "  export PATH=\"${TOOLS_DIR}/hashcat:\${PATH}\""
 echo
 echo "Or create symlinks (recommended):"

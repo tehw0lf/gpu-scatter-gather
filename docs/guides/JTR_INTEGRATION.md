@@ -328,6 +328,7 @@ int main(int argc, char **argv) {
 ```bash
 gcc -o jtr_generator jtr_generator.c \
     -I../include \
+    -I"${CUDA_PATH:-/usr/local/cuda}/include" \
     -L../target/release \
     -lgpu_scatter_gather \
     -Wl,-rpath,../target/release \
@@ -1021,6 +1022,7 @@ See `examples/jtr_external_mode.c` in the repository for:
 ```bash
 gcc -o jtr_external_mode jtr_external_mode.c \
     -I../include \
+    -I"${CUDA_PATH:-/usr/local/cuda}/include" \
     -L../target/release \
     -lgpu_scatter_gather \
     -Wl,-rpath,../target/release \

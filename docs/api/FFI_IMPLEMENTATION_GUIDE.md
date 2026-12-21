@@ -235,7 +235,7 @@ struct GeneratorInternal {
 /// Create generator (returns opaque handle)
 #[no_mangle]
 pub extern "C" fn wg_create(
-    ctx: CUcontext,
+    ctx: *mut std::ffi::c_void,
     device_id: i32,
 ) -> *mut WordlistGenerator {
     // Create internal state
@@ -278,11 +278,11 @@ unsafe fn handle_to_internal<'a>(
 // C side (include/wordlist_generator.h)
 
 // Forward declaration - opaque type
-typedef struct WordlistGenerator WordlistGenerator;
+struct wg_WordlistGenerator;
 
 // Users can only manipulate pointers to it
-WordlistGenerator* wg_create(CUcontext ctx, int device_id);
-void wg_destroy(WordlistGenerator* gen);
+struct wg_WordlistGenerator *wg_create(void *ctx, int32_t device_id);
+void wg_destroy(struct wg_WordlistGenerator *gen);
 ```
 
 ---

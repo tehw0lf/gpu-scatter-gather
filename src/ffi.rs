@@ -1258,7 +1258,7 @@ pub extern "C" fn wg_multigpu_generate(
         match multigpu_handle_to_internal(gen) {
             Some(g) => g,
             None => {
-                set_error("Invalid generator handle".to_string());
+                set_error("Invalid multi-GPU generator handle".to_string());
                 return WG_ERROR_INVALID_HANDLE as isize;
             }
         }
@@ -1399,20 +1399,20 @@ mod tests {
         let null = std::ptr::null_mut();
         let mut buffer = [0u8; 8];
         let mut batch = std::mem::MaybeUninit::<BatchDevice>::uninit();
-        let check = |case: &str| {
+        let check = |case: &str, expected: &str| {
             let msg = unsafe { CStr::from_ptr(wg_get_error(std::ptr::null_mut())) };
-            assert_eq!(msg.to_bytes(), b"Invalid generator handle", "{case}");
+            assert_eq!(msg.to_bytes(), expected.as_bytes(), "{case}");
         };
 
         set_error("earlier error".to_string());
         let rc = wg_generate_batch_host(null, 0, 1, buffer.as_mut_ptr(), buffer.len());
         assert_eq!(rc, WG_ERROR_INVALID_HANDLE as isize);
-        check("wg_generate_batch_host");
+        check("wg_generate_batch_host", "Invalid generator handle");
 
         set_error("earlier error".to_string());
         let rc = wg_generate_batch_device(null, 0, 1, batch.as_mut_ptr());
         assert_eq!(rc, WG_ERROR_INVALID_HANDLE);
-        check("wg_generate_batch_device");
+        check("wg_generate_batch_device", "Invalid generator handle");
 
         set_error("earlier error".to_string());
         let rc = wg_multigpu_generate(
@@ -1423,7 +1423,7 @@ mod tests {
             buffer.len(),
         );
         assert_eq!(rc, WG_ERROR_INVALID_HANDLE as isize);
-        check("wg_multigpu_generate");
+        check("wg_multigpu_generate", "Invalid multi-GPU generator handle");
     }
 
     #[test]

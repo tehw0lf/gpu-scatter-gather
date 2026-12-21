@@ -601,6 +601,8 @@ int main() {
     uint64_t keyspace = 36ULL * 36 * 36 * 36 * 36 * 36 * 36 * 36;  // 8 chars
     uint64_t partition = keyspace / 4;  // 4 GPUs
 
+    cuInit(0);
+
     #pragma omp parallel num_threads(4)
     {
         int gpu_id = omp_get_thread_num();

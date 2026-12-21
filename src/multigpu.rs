@@ -10,70 +10,105 @@ use std::sync::mpsc::{channel, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-/// Performance statistics for a single GPU
+/// How far one batch moves a worker's share towards equal finishing times
+const BALANCE_GAIN: f64 = 0.2;
+
+/// Largest relative deviation from the mean duration that one batch acts on
 ///
-/// Tracks throughput over time to enable adaptive load balancing
-/// across heterogeneous GPU configurations.
+/// Together with [`BALANCE_GAIN`] it limits what a single stall or a slow first
+/// work item can do: a share changes by at most 10 % of itself per batch, before
+/// the shares are normalised.
+const MAX_DEVIATION: f64 = 0.5;
+
+/// Smallest batch, in words per worker, that changes the shares
+///
+/// In small batches the fixed cost of a work item and timing jitter can dominate
+/// the durations, which then say little about how the words should be split.
+const MIN_BALANCED_WORDS_PER_WORKER: u64 = 1_000_000;
+
+/// Floor for the share of a worker, as a fraction of an even share; the
+/// normalisation that follows can leave it very slightly below
+///
+/// A batch in which a worker had no work is ignored, so a worker whose share
+/// rounded down to 0 words would never get work again. With this floor it keeps
+/// some words in every batch that changes the shares, and wins its share back
+/// after a passing slowdown.
+const MIN_SHARE_OF_EVEN: f64 = 0.02;
+
+/// Shares of a batch per worker for heterogeneous GPU configurations
+///
+/// The aim is that all workers finish a batch at the same time. After each batch
+/// the share of a worker is scaled down the more, the longer it took compared
+/// with the mean, and the shares are normalised, so that share moves from slower
+/// to faster workers. No cost model is fitted, so the fixed cost of a work item
+/// (device allocation, device-to-host copy, synchronisation) does not have to be
+/// known, and batches of one size are the normal case.
+///
+/// The deviation from the mean is clamped to [`MAX_DEVIATION`], so workers that
+/// all take less than half the mean duration are scaled alike, and so are
+/// workers that all take more than 1.5 times of it. With three or more workers,
+/// one very slow worker therefore keeps the faster ones from being balanced
+/// against each other. With two workers this cannot happen.
 #[derive(Debug, Clone)]
-struct GpuStats {
-    /// Last completion time for a work item
-    last_completion_time: Duration,
-    /// Estimated throughput in words per second
-    /// Uses exponential moving average for stability
-    throughput_estimate: f64,
-    /// Number of samples collected
-    sample_count: usize,
+struct LoadBalancer {
+    /// Share of each worker, adding up to 1
+    shares: Vec<f64>,
+    /// Whether a batch has changed the shares yet
+    adjusted: bool,
 }
 
-impl GpuStats {
-    /// Create new stats tracker with no history
-    fn new() -> Self {
+impl LoadBalancer {
+    /// Equal shares for `num_workers` workers
+    fn new(num_workers: usize) -> Self {
         Self {
-            last_completion_time: Duration::ZERO,
-            throughput_estimate: 0.0,
-            sample_count: 0,
+            shares: vec![1.0 / num_workers as f64; num_workers],
+            adjusted: false,
         }
     }
 
-    /// Record a completion event and update throughput estimate
+    /// The shares, or `None` as long as no batch has changed them
+    fn shares(&self) -> Option<&[f64]> {
+        self.adjusted.then_some(self.shares.as_slice())
+    }
+
+    /// Move the shares according to one batch
     ///
-    /// # Arguments
-    /// * `duration` - Time taken to complete the work
-    /// * `words` - Number of words generated
-    ///
-    /// Uses exponential moving average with alpha=0.2 to smooth estimates
-    /// while still being responsive to performance changes.
-    ///
-    /// A sample with 0 words or zero duration (an empty partition) carries no
-    /// throughput information and is ignored.
-    fn record_completion(&mut self, duration: Duration, words: u64) {
-        if words == 0 || duration.is_zero() {
+    /// `samples` holds the duration and word count of each worker's work item, in
+    /// worker order. The batch is ignored when a worker had no work, or when it
+    /// is smaller than [`MIN_BALANCED_WORDS_PER_WORKER`] words per worker.
+    fn record_batch(&mut self, samples: &[(Duration, u64)]) {
+        let workers = self.shares.len();
+        if workers < 2
+            || samples.len() != workers
+            || samples.iter().any(|(d, words)| d.is_zero() || *words == 0)
+        {
+            return;
+        }
+        let words: u64 = samples.iter().map(|(_, words)| words).sum();
+        if words < MIN_BALANCED_WORDS_PER_WORKER * workers as u64 {
             return;
         }
 
-        self.last_completion_time = duration;
-
-        let throughput = words as f64 / duration.as_secs_f64();
-
-        // Exponential moving average: new_estimate = alpha * new + (1 - alpha) * old
-        const ALPHA: f64 = 0.2;
-        self.throughput_estimate = if self.sample_count == 0 {
-            throughput // First sample
-        } else {
-            ALPHA * throughput + (1.0 - ALPHA) * self.throughput_estimate
-        };
-
-        self.sample_count += 1;
+        let mean = samples.iter().map(|(d, _)| d.as_secs_f64()).sum::<f64>() / workers as f64;
+        for (share, (duration, _)) in self.shares.iter_mut().zip(samples) {
+            let deviation = (duration.as_secs_f64() - mean) / mean;
+            *share *= 1.0 - BALANCE_GAIN * deviation.clamp(-MAX_DEVIATION, MAX_DEVIATION);
+        }
+        self.normalize();
+        let floor = MIN_SHARE_OF_EVEN / workers as f64;
+        for share in &mut self.shares {
+            *share = share.max(floor);
+        }
+        self.normalize();
+        self.adjusted = true;
     }
 
-    /// Get current throughput estimate
-    fn throughput(&self) -> f64 {
-        self.throughput_estimate
-    }
-
-    /// Check if we have enough samples for reliable estimates
-    fn has_reliable_estimate(&self) -> bool {
-        self.sample_count >= 3 // Need at least 3 samples
+    /// Scale the shares so that they add up to 1
+    fn normalize(&mut self) {
+        let total: f64 = self.shares.iter().sum();
+        for share in &mut self.shares {
+            *share /= total;
+        }
     }
 }
 
@@ -460,8 +495,8 @@ pub struct MultiGpuContext {
     pinned_buffers: Vec<PinnedBuffer>,
     /// Size of each pinned buffer in bytes, the limit for the output of a batch
     max_buffer_size: usize,
-    /// Performance statistics per GPU for adaptive load balancing
-    gpu_stats: Vec<GpuStats>,
+    /// Share of each worker in a batch
+    balancer: LoadBalancer,
 }
 
 impl MultiGpuContext {
@@ -645,8 +680,8 @@ impl MultiGpuContext {
             }
         };
 
-        // Initialize GPU stats (one per device)
-        let gpu_stats: Vec<GpuStats> = (0..num_devices).map(|_| GpuStats::new()).collect();
+        // Equal shares until batches say otherwise
+        let balancer = LoadBalancer::new(num_devices);
 
         Ok(Self {
             workers,
@@ -655,7 +690,7 @@ impl MultiGpuContext {
             worker_threads,
             pinned_buffers,
             max_buffer_size,
-            gpu_stats,
+            balancer,
         })
     }
 
@@ -693,66 +728,46 @@ impl MultiGpuContext {
     /// # Returns
     /// Vector of partitions, one per active GPU
     pub fn partition(&self, start_idx: u64, count: u64) -> Vec<KeyspacePartition> {
-        // Check if we have reliable throughput estimates for adaptive partitioning
-        let all_reliable = self.gpu_stats.iter().all(|s| s.has_reliable_estimate());
-
-        if all_reliable && self.num_devices > 1 {
-            // Use adaptive partitioning based on measured throughput
-            self.adaptive_partition(start_idx, count)
-        } else {
-            // Fall back to static partitioning
-            let partitions = partition_keyspace(count, self.num_devices);
-
-            // Adjust partitions to account for global start_idx offset
-            partitions
+        match self.balancer.shares() {
+            Some(shares) if self.num_devices > 1 => {
+                Self::adaptive_partition(shares, start_idx, count)
+            }
+            // Static partitioning until a batch has changed the shares
+            _ => partition_keyspace(count, self.num_devices)
                 .into_iter()
                 .map(|p| KeyspacePartition::new(start_idx + p.start_idx, p.count))
-                .collect()
+                .collect(),
         }
     }
 
-    /// Adaptive keyspace partitioning based on measured GPU throughput
-    ///
-    /// Distributes work proportionally to each GPU's observed performance,
-    /// allowing heterogeneous GPU setups to achieve better load balancing.
+    /// Adaptive keyspace partitioning according to the workers' shares
     ///
     /// # Arguments
+    /// * `shares` - Share of each worker, adding up to 1
     /// * `start_idx` - Starting index in global keyspace
     /// * `total_work` - Total number of words to generate
     ///
     /// # Returns
-    /// Vector of partitions sized according to GPU throughput estimates
+    /// Vector of partitions, one per share, whose counts add up to `total_work`
     ///
     /// # Example
-    /// Given 2 GPUs with throughputs 500M/s and 300M/s:
-    /// - GPU 0 gets 62.5% of work (500 / (500 + 300))
-    /// - GPU 1 gets 37.5% of work (300 / (500 + 300))
-    fn adaptive_partition(&self, start_idx: u64, total_work: u64) -> Vec<KeyspacePartition> {
-        // Calculate total throughput across all GPUs
-        let total_throughput: f64 = self.gpu_stats.iter().map(|s| s.throughput()).sum();
-
-        if !(total_throughput.is_finite() && total_throughput > 0.0) {
-            // Fallback to static partitioning if there is no usable throughput data
-            return partition_keyspace(total_work, self.num_devices)
-                .into_iter()
-                .map(|p| KeyspacePartition::new(start_idx + p.start_idx, p.count))
-                .collect();
-        }
-
-        let mut partitions = Vec::with_capacity(self.num_devices);
+    /// Shares of 0.625 and 0.375 give GPU 0 62.5% and GPU 1 37.5% of the work.
+    fn adaptive_partition(
+        shares: &[f64],
+        start_idx: u64,
+        total_work: u64,
+    ) -> Vec<KeyspacePartition> {
+        let mut partitions = Vec::with_capacity(shares.len());
         let mut allocated = 0u64;
         let mut current_start = start_idx;
 
-        for (gpu_id, stats) in self.gpu_stats.iter().enumerate() {
-            let throughput_fraction = stats.throughput() / total_throughput;
-
-            // Calculate work for this GPU (proportional to throughput)
-            let count = if gpu_id == self.num_devices - 1 {
+        for (gpu_id, share) in shares.iter().enumerate() {
+            let count = if gpu_id == shares.len() - 1 {
                 // Last GPU gets the remainder, so the counts add up to `total_work`
                 total_work - allocated
             } else {
                 // Rounding up must not hand out more than is still unallocated
-                let count = (total_work as f64 * throughput_fraction).round() as u64;
+                let count = (total_work as f64 * share).round() as u64;
                 let count = count.min(total_work - allocated);
                 allocated += count;
                 count
@@ -1103,11 +1118,15 @@ impl MultiGpuContext {
             })
             .collect::<Result<Vec<_>>>()?;
 
-        // Record performance stats for adaptive load balancing
-        for &(size, duration, worker_id) in &results {
-            let words = size / bytes_per_word(mask.len(), output_format);
-            self.gpu_stats[worker_id].record_completion(duration, words as u64);
-        }
+        // Move the shares towards equal finishing times; `results` is in worker order
+        let samples: Vec<(Duration, u64)> = results
+            .iter()
+            .map(|&(size, duration, _)| {
+                let words = size / bytes_per_word(mask.len(), output_format);
+                (duration, words as u64)
+            })
+            .collect();
+        self.balancer.record_batch(&samples);
 
         // Calculate total size
         let total_size: usize = results.iter().map(|(size, _, _)| size).sum();
@@ -1282,11 +1301,15 @@ impl MultiGpuContext {
             })
             .collect::<Result<Vec<_>>>()?;
 
-        // Record performance stats for adaptive load balancing
-        for &(size, duration, worker_id) in &results {
-            let words = size / bytes_per_word(mask.len(), output_format);
-            self.gpu_stats[worker_id].record_completion(duration, words as u64);
-        }
+        // Move the shares towards equal finishing times; `results` is in worker order
+        let samples: Vec<(Duration, u64)> = results
+            .iter()
+            .map(|&(size, duration, _)| {
+                let words = size / bytes_per_word(mask.len(), output_format);
+                (duration, words as u64)
+            })
+            .collect();
+        self.balancer.record_batch(&samples);
 
         // Calculate total size
         let total_size: usize = results.iter().map(|(size, _, _)| size).sum();
@@ -2021,276 +2044,149 @@ mod tests {
         }
     }
 
-    // GpuStats tests
-    #[test]
-    fn test_gpu_stats_new() {
-        let stats = GpuStats::new();
-        assert_eq!(stats.throughput(), 0.0);
-        assert_eq!(stats.sample_count, 0);
-        assert!(!stats.has_reliable_estimate());
-    }
+    // LoadBalancer tests
 
-    #[test]
-    fn test_gpu_stats_single_sample() {
-        let mut stats = GpuStats::new();
-
-        // Record: 1,000,000 words in 1 second = 1M words/sec
-        stats.record_completion(Duration::from_secs(1), 1_000_000);
-
-        assert_eq!(stats.throughput(), 1_000_000.0);
-        assert_eq!(stats.sample_count, 1);
-        assert!(!stats.has_reliable_estimate()); // Need 3 samples
-    }
-
-    #[test]
-    fn test_gpu_stats_multiple_samples() {
-        let mut stats = GpuStats::new();
-
-        // Record 3 samples
-        stats.record_completion(Duration::from_secs(1), 1_000_000); // 1M/s
-        stats.record_completion(Duration::from_secs(1), 900_000); // 0.9M/s
-        stats.record_completion(Duration::from_secs(1), 1_100_000); // 1.1M/s
-
-        assert_eq!(stats.sample_count, 3);
-        assert!(stats.has_reliable_estimate());
-
-        // With ALPHA=0.2, the estimate should be close to the average
-        // but weighted toward recent samples
-        let throughput = stats.throughput();
-        assert!(throughput > 950_000.0 && throughput < 1_050_000.0);
-    }
-
-    #[test]
-    fn test_gpu_stats_exponential_moving_average() {
-        let mut stats = GpuStats::new();
-
-        // First sample
-        stats.record_completion(Duration::from_secs(1), 1_000_000); // 1M/s
-        assert_eq!(stats.throughput(), 1_000_000.0);
-
-        // Second sample: higher throughput
-        stats.record_completion(Duration::from_secs(1), 2_000_000); // 2M/s
-
-        // EMA: 0.2 * 2M + 0.8 * 1M = 0.4M + 0.8M = 1.2M
-        assert_eq!(stats.throughput(), 1_200_000.0);
-
-        // Third sample: lower throughput
-        stats.record_completion(Duration::from_secs(1), 1_000_000); // 1M/s
-
-        // EMA: 0.2 * 1M + 0.8 * 1.2M = 0.2M + 0.96M = 1.16M
-        assert_eq!(stats.throughput(), 1_160_000.0);
-    }
-
-    #[test]
-    fn gpu_stats_ignores_samples_without_words_or_time() {
-        let mut stats = GpuStats::new();
-        for _ in 0..3 {
-            stats.record_completion(Duration::from_secs(1), 1_000_000);
+    /// Run `batches` batches of `batch` words on modelled devices, each taking
+    /// `fixed + per_word * words` seconds, plus `stall` for worker 0 in the first
+    /// one, and return the share of worker 0 that results
+    fn run_model(
+        balancer: &mut LoadBalancer,
+        per_word: [f64; 2],
+        batch: u64,
+        batches: usize,
+        stall: f64,
+    ) -> f64 {
+        for round in 0..batches {
+            let share = balancer.shares().map_or(0.5, |s| s[0]);
+            let first = (batch as f64 * share).round() as u64;
+            let samples: Vec<(Duration, u64)> = [first, batch - first]
+                .iter()
+                .enumerate()
+                .map(|(i, &words)| {
+                    let extra = if i == 0 && round == 0 { stall } else { 0.0 };
+                    let seconds = 250e-6 + per_word[i] * words as f64 + extra;
+                    (Duration::from_secs_f64(seconds), words)
+                })
+                .collect();
+            balancer.record_batch(&samples);
         }
-
-        stats.record_completion(Duration::ZERO, 0);
-        stats.record_completion(Duration::from_secs(1), 0);
-        stats.record_completion(Duration::ZERO, 5);
-
-        assert_eq!(stats.throughput(), 1_000_000.0);
-        assert_eq!(stats.sample_count, 3);
-        assert_eq!(stats.last_completion_time, Duration::from_secs(1));
+        balancer.shares().map_or(0.5, |s| s[0])
     }
 
+    fn assert_share(actual: f64, expected: f64, tolerance: f64, what: &str) {
+        assert!(
+            (actual - expected).abs() <= tolerance,
+            "{what}: share {actual} is not within {tolerance} of {expected}"
+        );
+    }
+
+    /// Batches of one size, the usual way to drive a `MultiGpuContext`
     #[test]
-    fn test_adaptive_partition_heterogeneous() {
-        use std::time::Duration;
-
-        // Create a mock multi-GPU context with 2 GPUs
-        // We'll manually construct gpu_stats to simulate heterogeneous GPUs
-        match MultiGpuContext::with_devices(&[0]) {
-            Ok(ctx) => {
-                let mut ctx = ctx;
-                // Simulate 2-GPU setup by manually adding stats
-                // GPU 0: 500M words/s
-                // GPU 1: 300M words/s
-                ctx.gpu_stats = vec![GpuStats::new(), GpuStats::new()];
-                ctx.num_devices = 2;
-
-                // Record samples to establish throughput
-                for _ in 0..3 {
-                    ctx.gpu_stats[0].record_completion(Duration::from_secs(1), 500_000_000);
-                    ctx.gpu_stats[1].record_completion(Duration::from_secs(1), 300_000_000);
-                }
-
-                // Test adaptive partitioning with 800M words
-                let partitions = ctx.adaptive_partition(0, 800_000_000);
-
-                assert_eq!(partitions.len(), 2);
-
-                // GPU 0 should get ~62.5% (500 / 800 = 0.625)
-                // GPU 1 should get ~37.5% (300 / 800 = 0.375)
-                let gpu0_expected = 500_000_000; // 62.5% of 800M
-                let gpu1_expected = 300_000_000; // 37.5% of 800M
-
-                // Allow 1% tolerance for rounding
-                let tolerance = 8_000_000; // 1% of 800M
-                assert!(
-                    (partitions[0].count as i64 - gpu0_expected as i64).abs() < tolerance as i64,
-                    "GPU 0 got {} words, expected {} ± {}",
-                    partitions[0].count,
-                    gpu0_expected,
-                    tolerance
-                );
-                assert!(
-                    (partitions[1].count as i64 - gpu1_expected as i64).abs() < tolerance as i64,
-                    "GPU 1 got {} words, expected {} ± {}",
-                    partitions[1].count,
-                    gpu1_expected,
-                    tolerance
-                );
-
-                // Verify total coverage
-                let total: u64 = partitions.iter().map(|p| p.count).sum();
-                assert_eq!(total, 800_000_000);
-
-                // Verify no gaps
-                assert_eq!(partitions[0].start_idx, 0);
-                assert_eq!(partitions[1].start_idx, partitions[0].count);
-            }
-            Err(e) => {
-                println!("No GPU available for adaptive partition test: {e}");
-            }
+    fn balancer_converges_for_batches_of_one_size() {
+        for batch in [2_100_000, 3_000_000, 10_000_000, 100_000_000] {
+            let per_word = [1e-9, 2e-9];
+            let mut balancer = LoadBalancer::new(2);
+            run_model(&mut balancer, per_word, batch, 200, 0.0);
+            // Equal finishing times, the fixed cost included on both sides
+            let share = run_model(&mut balancer, per_word, batch, 1, 0.0);
+            assert_share(share, 2.0 / 3.0, 0.01, &format!("batch {batch}"));
         }
     }
 
     #[test]
-    fn test_adaptive_partition_balanced() {
-        use std::time::Duration;
+    fn balancer_follows_a_change_of_speed() {
+        let mut balancer = LoadBalancer::new(2);
+        run_model(&mut balancer, [1e-9, 2e-9], 10_000_000, 100, 0.0);
+        let share = run_model(&mut balancer, [2e-9, 1e-9], 10_000_000, 100, 0.0);
+        assert_share(share, 1.0 / 3.0, 0.01, "after the change");
+    }
 
-        // Test with balanced GPUs (same throughput)
-        match MultiGpuContext::with_devices(&[0]) {
-            Ok(ctx) => {
-                let mut ctx = ctx;
-                // Simulate 3-GPU setup with equal throughput
-                ctx.gpu_stats = vec![GpuStats::new(), GpuStats::new(), GpuStats::new()];
-                ctx.num_devices = 3;
+    /// A slow first work item or a stall moves the split by a few points only,
+    /// and the following batches take it back
+    #[test]
+    fn balancer_recovers_from_a_stall() {
+        let per_word = [2e-9, 2e-9];
+        let mut balancer = LoadBalancer::new(2);
+        let share = run_model(&mut balancer, per_word, 10_000_000, 1, 0.2);
+        assert_share(share, 0.5, 0.06, "right after the stall");
+        let share = run_model(&mut balancer, per_word, 10_000_000, 100, 0.0);
+        assert_share(share, 0.5, 0.005, "later");
+    }
 
-                // All GPUs: 400M words/s
-                for _ in 0..3 {
-                    for stats in ctx.gpu_stats.iter_mut().take(3) {
-                        stats.record_completion(Duration::from_secs(1), 400_000_000);
-                    }
-                }
-
-                // Test with 1.2B words
-                let partitions = ctx.adaptive_partition(0, 1_200_000_000);
-
-                assert_eq!(partitions.len(), 3);
-
-                // Each GPU should get ~400M words (1/3 of total)
-                for (i, partition) in partitions.iter().enumerate() {
-                    let tolerance = 12_000_000; // 1% tolerance
-                    assert!(
-                        (partition.count as i64 - 400_000_000i64).abs() < tolerance as i64,
-                        "GPU {} got {} words, expected 400M ± {}",
-                        i,
-                        partition.count,
-                        tolerance
-                    );
-                }
-
-                // Verify total
-                let total: u64 = partitions.iter().map(|p| p.count).sum();
-                assert_eq!(total, 1_200_000_000);
-            }
-            Err(e) => {
-                println!("No GPU available for balanced partition test: {e}");
-            }
+    /// A long slowdown of one worker must not leave it without work for good
+    #[test]
+    fn balancer_gives_a_slowed_worker_its_share_back() {
+        let mut balancer = LoadBalancer::new(2);
+        for _ in 0..500 {
+            let samples = [
+                (Duration::from_millis(1), 1_000_000),
+                (Duration::from_millis(50), 1_000_000),
+            ];
+            balancer.record_batch(&samples);
         }
+        let slowed = balancer.shares().expect("adjusted")[1];
+        let words = MultiGpuContext::adaptive_partition(&[1.0 - slowed, slowed], 0, 2_000_000)[1];
+        assert!(words.count > 0, "share {slowed}");
+
+        let share = run_model(&mut balancer, [1e-9, 1e-9], 2_100_000, 200, 0.0);
+        assert_share(share, 0.5, 0.01, "after the slowdown");
     }
 
     #[test]
-    fn test_partition_fallback_before_reliable() {
-        // Test that partition() falls back to static partitioning
-        // when throughput estimates aren't reliable yet
-        match MultiGpuContext::with_devices(&[0]) {
-            Ok(ctx) => {
-                let mut ctx = ctx;
-                // Simulate 2-GPU setup but without enough samples
-                ctx.gpu_stats = vec![GpuStats::new(), GpuStats::new()];
-                ctx.num_devices = 2;
+    fn balancer_ignores_small_batches_and_idle_workers() {
+        let mut balancer = LoadBalancer::new(2);
+        let slow = Duration::from_millis(8);
+        let fast = Duration::from_micros(250);
+        balancer.record_batch(&[(slow, 2), (fast, 1)]);
+        balancer.record_batch(&[(slow, 999_999), (fast, 1_000_000)]);
+        balancer.record_batch(&[(slow, 1_000_000), (fast, 0)]);
+        balancer.record_batch(&[(Duration::ZERO, 1_000_000), (fast, 1_000_000)]);
+        assert_eq!(balancer.shares(), None);
 
-                // Only 1 sample (need 3 for reliable estimate)
-                ctx.gpu_stats[0].record_completion(Duration::from_secs(1), 500_000_000);
-                ctx.gpu_stats[1].record_completion(Duration::from_secs(1), 300_000_000);
-
-                // partition() should use static partitioning (50/50 split)
-                let partitions = ctx.partition(0, 1_000_000);
-
-                assert_eq!(partitions.len(), 2);
-
-                // Should be evenly split (static partitioning)
-                assert_eq!(partitions[0].count, 500_000);
-                assert_eq!(partitions[1].count, 500_000);
-            }
-            Err(e) => {
-                println!("No GPU available for fallback test: {e}");
-            }
-        }
+        balancer.record_batch(&[(slow, 1_000_000), (fast, 1_000_000)]);
+        let shares = balancer.shares().expect("adjusted");
+        assert!(shares[0] < 0.5, "{shares:?}");
+        assert!(
+            (shares.iter().sum::<f64>() - 1.0).abs() < 1e-12,
+            "{shares:?}"
+        );
     }
 
-    /// Context on one device with mocked, reliable per-worker throughputs, or
-    /// `None` when no device is available. Only usable for partitioning: it
-    /// claims more workers than it has.
-    fn mocked_stats_context(words_per_second: &[u64]) -> Option<MultiGpuContext> {
-        let mut ctx = match MultiGpuContext::with_devices(&[0]) {
-            Ok(ctx) => ctx,
-            Err(e) => {
-                println!("No GPU available for adaptive partition test: {e}");
-                return None;
-            }
-        };
-        ctx.num_devices = words_per_second.len();
-        ctx.gpu_stats = words_per_second
-            .iter()
-            .map(|&words| {
-                let mut stats = GpuStats::new();
-                for _ in 0..3 {
-                    stats.record_completion(Duration::from_secs(1), words);
-                }
-                stats
-            })
-            .collect();
-        Some(ctx)
+    fn counts(partitions: &[KeyspacePartition]) -> Vec<u64> {
+        partitions.iter().map(|p| p.count).collect()
+    }
+
+    #[test]
+    fn adaptive_partition_follows_the_shares() {
+        let partitions = MultiGpuContext::adaptive_partition(&[0.625, 0.375], 0, 800_000_000);
+        assert_eq!(counts(&partitions), [500_000_000, 300_000_000]);
+        assert_eq!(partitions[1].start_idx, 500_000_000);
     }
 
     /// Rounded shares of 1.5, 1.5, 0.5 and 0.5 words add up to more than 4
     #[test]
     fn adaptive_partition_counts_add_up_to_the_batch() {
-        let Some(ctx) = mocked_stats_context(&[3_000_000, 3_000_000, 1_000_000, 1_000_000]) else {
-            return;
-        };
-        let partitions = ctx.adaptive_partition(0, 4);
-        let counts: Vec<u64> = partitions.iter().map(|p| p.count).collect();
-        assert_eq!(counts, [2, 2, 0, 0]);
-        for pair in partitions.windows(2) {
-            assert_eq!(pair[1].start_idx, pair[0].end_idx());
-        }
+        let shares = [0.375, 0.375, 0.125, 0.125];
+        let partitions = MultiGpuContext::adaptive_partition(&shares, 0, 4);
+        assert_eq!(counts(&partitions), [2, 2, 0, 0]);
     }
 
     #[test]
     fn adaptive_partition_never_exceeds_the_batch() {
-        let ratios: [&[u64]; 3] = [
-            &[3_000_000, 3_000_000, 1_000_000, 1_000_000],
-            &[1_000_000, 1_000_000, 1_000_000],
-            &[5_000_000, 3_000_000],
+        let third = 1.0 / 3.0;
+        let cases: [&[f64]; 3] = [
+            &[0.375, 0.375, 0.125, 0.125],
+            &[third, third, third],
+            &[0.625, 0.375],
         ];
-        for ratio in ratios {
-            let Some(ctx) = mocked_stats_context(ratio) else {
-                return;
-            };
+        for shares in cases {
             for start_idx in [0, 1_000] {
                 for total_work in 0..=64 {
-                    let partitions = ctx.adaptive_partition(start_idx, total_work);
-                    let case = format!("{ratio:?}, {total_work} words from {start_idx}");
-                    assert_eq!(partitions.len(), ratio.len(), "{case}");
-                    let total: u64 = partitions.iter().map(|p| p.count).sum();
+                    let partitions =
+                        MultiGpuContext::adaptive_partition(shares, start_idx, total_work);
+                    let case = format!("{shares:?}, {total_work} words from {start_idx}");
+                    assert_eq!(partitions.len(), shares.len(), "{case}");
+                    let total: u64 = counts(&partitions).iter().sum();
                     assert_eq!(total, total_work, "{case}");
                     let mut next = start_idx;
                     for partition in &partitions {
@@ -2303,27 +2199,43 @@ mod tests {
         }
     }
 
+    /// The fixed cost of small work items must not make the worker that had the
+    /// bigger partition look faster and keep it ahead
     #[test]
-    fn adaptive_partition_falls_back_when_throughput_is_not_finite() {
-        let Some(mut ctx) = mocked_stats_context(&[1_000_000; 4]) else {
+    fn two_workers_keep_the_static_split_after_small_batches() {
+        if cuda_device_count_or_skip().is_none() {
             return;
-        };
-        for estimate in [f64::NAN, f64::INFINITY] {
-            ctx.gpu_stats[2].throughput_estimate = estimate;
-            let partitions = ctx.adaptive_partition(0, 100);
-            let ranges: Vec<(u64, u64)> =
-                partitions.iter().map(|p| (p.start_idx, p.count)).collect();
-            assert_eq!(
-                ranges,
-                [(0, 25), (25, 25), (50, 25), (75, 25)],
-                "{estimate}"
-            );
+        }
+        let mut charsets = HashMap::new();
+        charsets.insert(1, b"abcdefghij".to_vec());
+        let mask = vec![1; 6];
+
+        for async_mode in [false, true] {
+            let ctx = if async_mode {
+                MultiGpuContext::with_devices_async(&[0, 0])
+            } else {
+                MultiGpuContext::with_devices(&[0, 0])
+            };
+            let mut ctx = ctx.expect("create");
+            let case = format!("async_mode {async_mode}");
+
+            // Static split 2:1 each time
+            for _ in 0..3 {
+                ctx.generate_batch(&charsets, &mask, 0, 3, 0).expect(&case);
+            }
+
+            let counts: Vec<u64> = ctx
+                .partition(0, 1_000_000)
+                .iter()
+                .map(|p| p.count)
+                .collect();
+            assert_eq!(counts, [500_000, 500_000], "{case}");
         }
     }
 
     /// A batch of 1 word on 2 workers leaves the second one an empty partition
     #[test]
-    fn two_workers_keep_balancing_after_an_empty_partition() {
+    fn two_workers_ignore_batches_with_an_empty_partition() {
         if cuda_device_count_or_skip().is_none() {
             return;
         }
@@ -2339,7 +2251,6 @@ mod tests {
             let mut ctx = ctx.expect("create");
             let case = format!("async_mode {async_mode}");
 
-            // Three batches are what `partition` needs to go adaptive
             for _ in 0..3 {
                 let output = ctx
                     .generate_batch(&charsets, &[1, 1], 0, 1, 0)
@@ -2347,10 +2258,49 @@ mod tests {
                 assert_eq!(output, b"aa\n", "{case}");
             }
 
-            let throughput = ctx.gpu_stats[1].throughput();
-            assert!(throughput.is_finite(), "{case}: {throughput}");
+            assert_eq!(ctx.balancer.shares(), None, "{case}");
             let counts: Vec<u64> = ctx.partition(0, 100).iter().map(|p| p.count).collect();
             assert_eq!(counts, [50, 50], "{case}");
+        }
+    }
+
+    /// Generated batches reach the balancer, and `partition` follows its shares
+    #[test]
+    fn two_workers_balance_generated_batches() {
+        if cuda_device_count_or_skip().is_none() {
+            return;
+        }
+        let mut charsets = HashMap::new();
+        charsets.insert(1, b"abcdefghij".to_vec());
+        let mask = vec![1; 7];
+
+        for async_mode in [false, true] {
+            let ctx = if async_mode {
+                MultiGpuContext::with_devices_async(&[0, 0])
+            } else {
+                MultiGpuContext::with_devices(&[0, 0])
+            };
+            let mut ctx = ctx.expect("create");
+            let case = format!("async_mode {async_mode}");
+
+            ctx.generate_batch_with(&charsets, &mask, 0, 2_000_000, 0, |data| data.len())
+                .expect(&case);
+            assert!(ctx.balancer.shares().is_some(), "{case}");
+
+            // From even shares, whatever the timing of that batch was: a clearly
+            // slower first worker, so that the shares are not even
+            ctx.balancer = LoadBalancer::new(2);
+            ctx.balancer.record_batch(&[
+                (Duration::from_secs(1), 1_000_000),
+                (Duration::from_millis(1), 1_000_000),
+            ]);
+            let shares = ctx.balancer.shares().expect(&case).to_vec();
+            assert_eq!(
+                ctx.partition(0, 1_000_000),
+                MultiGpuContext::adaptive_partition(&shares, 0, 1_000_000),
+                "{case}"
+            );
+            assert_ne!(ctx.partition(0, 1_000_000)[0].count, 500_000, "{case}");
         }
     }
 

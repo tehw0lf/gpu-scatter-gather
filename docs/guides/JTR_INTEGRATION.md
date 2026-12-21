@@ -718,9 +718,12 @@ CUDA_LIBS = -L/path/to/gpu-scatter-gather/target/release -lgpu_scatter_gather -l
     -Wl,-rpath,/path/to/gpu-scatter-gather/target/release
 CUDA_INCLUDES = -I/path/to/gpu-scatter-gather/include -I$(CUDA_PATH)/include
 
+# Compile the format with the include directories
+fmt_rawmd5_gpu_mask.o: CFLAGS += $(CUDA_INCLUDES)
+
 # Link the format
 john: ... fmt_rawmd5_gpu_mask.o
-    $(CC) $(LDFLAGS) ... fmt_rawmd5_gpu_mask.o ... $(CUDA_LIBS) -o john
+	$(CC) $(LDFLAGS) ... fmt_rawmd5_gpu_mask.o ... $(CUDA_LIBS) -o john
 ```
 
 ### Usage

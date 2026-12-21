@@ -700,6 +700,7 @@ gcc -o hashcat_pipeline hashcat_pipeline.c \
     -I"${CUDA_PATH:-/usr/local/cuda}/include" \
     -L../target/release \
     -lgpu_scatter_gather \
+    -lcuda \
     -Wl,-rpath,../target/release \
     -O3
 ```

@@ -713,8 +713,10 @@ struct fmt_main fmt_rawmd5_gpu_mask = {
 **Makefile additions:**
 ```makefile
 # Add to John's Makefile
-CUDA_LIBS = -L/path/to/gpu-scatter-gather/target/release -lgpu_scatter_gather
-CUDA_INCLUDES = -I/path/to/gpu-scatter-gather/include
+CUDA_PATH ?= /usr/local/cuda
+CUDA_LIBS = -L/path/to/gpu-scatter-gather/target/release -lgpu_scatter_gather -lcuda \
+    -Wl,-rpath,/path/to/gpu-scatter-gather/target/release
+CUDA_INCLUDES = -I/path/to/gpu-scatter-gather/include -I$(CUDA_PATH)/include
 
 # Link the format
 john: ... fmt_rawmd5_gpu_mask.o

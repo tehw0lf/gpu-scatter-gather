@@ -26,7 +26,8 @@ const MAX_DEVIATION: f64 = 0.5;
 /// the durations, which then say little about how the words should be split.
 const MIN_BALANCED_WORDS_PER_WORKER: u64 = 1_000_000;
 
-/// Smallest share of a worker, as a fraction of an even share
+/// Floor for the share of a worker, as a fraction of an even share; the
+/// normalisation that follows can leave it very slightly below
 ///
 /// A batch in which a worker had no work is ignored, so a worker whose share
 /// rounded down to 0 words would never get work again. With this floor it keeps
@@ -42,6 +43,12 @@ const MIN_SHARE_OF_EVEN: f64 = 0.02;
 /// to faster workers. No cost model is fitted, so the fixed cost of a work item
 /// (device allocation, device-to-host copy, synchronisation) does not have to be
 /// known, and batches of one size are the normal case.
+///
+/// The deviation from the mean is clamped to [`MAX_DEVIATION`], so workers that
+/// all take less than half the mean duration are scaled alike, and so are
+/// workers that all take more than 1.5 times of it. With three or more workers,
+/// one very slow worker therefore keeps the faster ones from being balanced
+/// against each other. With two workers this cannot happen.
 #[derive(Debug, Clone)]
 struct LoadBalancer {
     /// Share of each worker, adding up to 1

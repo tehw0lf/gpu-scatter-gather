@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.8.35] - 2026-12-21
 
 ### Fixed
-- Throughput-based partitioning of a `MultiGpuContext` no longer favours the worker that had the bigger partition in earlier batches. It no longer estimates words per second, which the fixed cost of a work item distorts for small partitions: after each batch the shares move from slower to faster workers, so that the workers finish at the same time. Batches below 1 000 000 words per worker leave the split unchanged, one batch scales a share by a factor between 0.9 and 1.1 before the shares are normalised, and no share falls below about 2 % of an even one
+- Throughput-based partitioning of a `MultiGpuContext` no longer favours the worker that had the bigger partition in earlier batches. It no longer estimates words per second, which the fixed cost of a work item distorts for small partitions: after each batch the shares move from slower to faster workers, so that the workers finish at the same time. Batches below 1 000 000 words per worker leave the split unchanged, one batch scales a share by a factor between 0.9 and 1.1 before the shares are normalised, and no share falls below about 2 % of an even one. Workers that all take less than half, or all more than 1.5 times, the mean duration are scaled alike, so with three or more workers one very slow worker keeps the faster ones from being balanced against each other
 
 ## [1.8.34] - 2026-12-20
 

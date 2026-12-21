@@ -2139,7 +2139,7 @@ mod tests {
         let fast = Duration::from_micros(250);
         balancer.record_batch(&[(slow, 2), (fast, 1)]);
         balancer.record_batch(&[(slow, 999_999), (fast, 1_000_000)]);
-        balancer.record_batch(&[(slow, 1_000_000), (fast, 0)]);
+        balancer.record_batch(&[(slow, 2_000_000), (fast, 0)]);
         balancer.record_batch(&[(Duration::ZERO, 1_000_000), (fast, 1_000_000)]);
         assert_eq!(balancer.shares(), None);
 

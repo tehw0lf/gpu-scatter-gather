@@ -4,7 +4,7 @@
 //! Test: ./benchmark_john_pipe | john --stdin --format=raw-md5 /data/claude/test_hashes.txt
 
 use anyhow::Result;
-use gpu_scatter_gather::ffi::WG_FORMAT_PACKED;
+use gpu_scatter_gather::ffi::WG_FORMAT_NEWLINES;
 use gpu_scatter_gather::multigpu::MultiGpuContext;
 use gpu_scatter_gather::Charset;
 use std::collections::HashMap;
@@ -64,7 +64,7 @@ fn main() -> Result<()> {
             &mask,
             start_index,
             batch_size,
-            WG_FORMAT_PACKED,
+            WG_FORMAT_NEWLINES,
             |data| writer.write_all(data),
         )?;
 

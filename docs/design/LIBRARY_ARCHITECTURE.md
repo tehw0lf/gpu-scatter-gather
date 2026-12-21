@@ -623,11 +623,24 @@ int main() {
         uint64_t start = gpu_id * partition;
         uint64_t count = partition;
 
-        wg_batch_device_t batch;
-        wg_generate_batch_device(gen, start, count, &batch);
+        // A whole partition does not fit into device memory: work in batches
+        uint64_t end = start + count;
+        uint64_t batch_size = 10000000;  // 10M per batch
 
-        // Hash and check on this GPU
-        crack_passwords(batch);
+        for (uint64_t next = start; next < end; next += batch_size) {
+            uint64_t remaining = end - next;
+
+            wg_batch_device_t batch;
+            int32_t result = wg_generate_batch_device(
+                gen, next, remaining < batch_size ? remaining : batch_size, &batch);
+            if (result != wg_WG_SUCCESS) {
+                fprintf(stderr, "GPU %d: %s\n", gpu_id, wg_get_error(gen));
+                break;
+            }
+
+            // Hash and check on this GPU
+            crack_passwords(batch);
+        }
 
         wg_destroy(gen);
         cuDevicePrimaryCtxRelease(device);

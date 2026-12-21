@@ -414,7 +414,10 @@ pub extern "C" fn wg_generate_batch_device(
     let internal = unsafe {
         match handle_to_internal(gen) {
             Some(g) => g,
-            None => return WG_ERROR_INVALID_HANDLE,
+            None => {
+                set_error("Invalid generator handle".to_string());
+                return WG_ERROR_INVALID_HANDLE;
+            }
         }
     };
 
@@ -467,7 +470,10 @@ pub extern "C" fn wg_generate_batch_host(
     let internal = unsafe {
         match handle_to_internal(gen) {
             Some(g) => g,
-            None => return WG_ERROR_INVALID_HANDLE as isize,
+            None => {
+                set_error("Invalid generator handle".to_string());
+                return WG_ERROR_INVALID_HANDLE as isize;
+            }
         }
     };
 

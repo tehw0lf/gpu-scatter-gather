@@ -195,12 +195,25 @@ void crack_on_gpu(int gpu_id, uint64_t start, uint64_t count) {
     int mask[] = {1,1,1,1,1,1,1,1};
     wg_set_mask(gen, mask, 8);
 
-    // Generate this GPU's partition
-    wg_batch_device_t batch;
-    wg_generate_batch_device(gen, start, count, &batch);
+    // Generate this GPU's partition. A whole partition does not fit into
+    // device memory, so work in batches
+    uint64_t end = start + count;
+    uint64_t batch_size = 10000000;  // 10M per batch
 
-    // Hash and check
-    crack_batch(batch);
+    for (uint64_t next = start; next < end; next += batch_size) {
+        uint64_t remaining = end - next;
+
+        wg_batch_device_t batch;
+        int32_t result = wg_generate_batch_device(
+            gen, next, remaining < batch_size ? remaining : batch_size, &batch);
+        if (result != wg_WG_SUCCESS) {
+            fprintf(stderr, "GPU %d: %s\n", gpu_id, wg_get_error(gen));
+            break;
+        }
+
+        // Hash and check
+        crack_batch(batch);
+    }
 
     wg_destroy(gen);
     cuDevicePrimaryCtxRelease(device);
@@ -208,12 +221,14 @@ void crack_on_gpu(int gpu_id, uint64_t start, uint64_t count) {
 
 int main() {
     int num_gpus = wg_get_device_count();
-    uint64_t keyspace = wg_keyspace_size(gen);
+    uint64_t keyspace = 36ULL * 36 * 36 * 36 * 36 * 36 * 36 * 36;  // 8 chars
     uint64_t per_gpu = keyspace / num_gpus;
 
     #pragma omp parallel for
     for (int i = 0; i < num_gpus; i++) {
-        crack_on_gpu(i, i * per_gpu, per_gpu);
+        // The last GPU also takes the remainder
+        uint64_t count = i == num_gpus - 1 ? keyspace - i * per_gpu : per_gpu;
+        crack_on_gpu(i, i * per_gpu, count);
     }
 
     return 0;

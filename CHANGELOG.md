@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.39] - 2026-12-21
+
+### Fixed
+- The integration guides point to `tests/ffi_integration_simple.c` instead of example programs that do not exist
+- The C examples use the primary device context instead of the three-argument `cuCtxCreate`, which does not compile with CUDA 13
+- The MD5 kernel examples compare the hash in a loop instead of calling `memcmp` in device code
+- The sample types and the struct size test in `CBINDGEN_SETUP.md` match the generated header
+
 ## [1.8.38] - 2026-12-21
 
 ### Fixed

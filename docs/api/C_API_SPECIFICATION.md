@@ -593,7 +593,8 @@ int main() {
     CUdevice device;
     CUcontext context;
     cuDeviceGet(&device, 0);
-    cuCtxCreate(&context, 0, device);
+    cuDevicePrimaryCtxRetain(&context, device);
+    cuCtxSetCurrent(context);
 
     // Create generator with existing context
     wg_handle_t gen = wg_create(context, 0);
@@ -627,7 +628,7 @@ int main() {
 
     cuMemFree(d_hashes);
     wg_destroy(gen);
-    cuCtxDestroy(context);
+    cuDevicePrimaryCtxRelease(device);
     return 0;
 }
 ```

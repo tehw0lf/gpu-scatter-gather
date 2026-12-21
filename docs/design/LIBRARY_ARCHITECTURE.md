@@ -607,7 +607,8 @@ int main() {
 
         // Each thread manages one GPU
         cuDeviceGet(&device, gpu_id);
-        cuCtxCreate(&ctx, 0, device);
+        cuDevicePrimaryCtxRetain(&ctx, device);
+        cuCtxSetCurrent(ctx);
 
         wg_handle_t gen = wg_create(ctx, gpu_id);
         wg_set_charset(gen, 1, "abcdefghijklmnopqrstuvwxyz0123456789", 36);

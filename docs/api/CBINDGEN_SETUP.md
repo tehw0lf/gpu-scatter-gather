@@ -166,16 +166,9 @@ pub struct WordlistGenerator {
 }
 
 /// Output format modes
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub enum OutputFormat {
-    /// Each word terminated by newline
-    Newlines = 0,
-    /// Fixed-width, null-padded
-    FixedWidth = 1,
-    /// No separators, packed
-    Packed = 2,
-}
+pub const WG_FORMAT_NEWLINES: i32 = 0;
+pub const WG_FORMAT_FIXED_WIDTH: i32 = 1;
+pub const WG_FORMAT_PACKED: i32 = 2;
 
 /// Device batch result
 #[repr(C)]
@@ -188,6 +181,10 @@ pub struct BatchDevice {
     pub word_length: usize,
     /// Bytes between word starts
     pub stride: usize,
+    /// Total buffer size in bytes
+    pub total_bytes: usize,
+    /// Output format used (WG_FORMAT_*)
+    pub format: i32,
 }
 
 /// Create a new wordlist generator
@@ -252,28 +249,16 @@ typedef struct wg_WordlistGenerator {
     uint8_t _private[0];
 } wg_WordlistGenerator;
 
-/**
- * Output format modes
- */
-typedef enum {
-    /**
-     * Each word terminated by newline
-     */
-    NEWLINES = 0,
-    /**
-     * Fixed-width, null-padded
-     */
-    FIXED_WIDTH = 1,
-    /**
-     * No separators, packed
-     */
-    PACKED = 2,
-} OutputFormat;
+#define wg_WG_FORMAT_NEWLINES 0
+
+#define wg_WG_FORMAT_FIXED_WIDTH 1
+
+#define wg_WG_FORMAT_PACKED 2
 
 /**
  * Device batch result
  */
-typedef struct {
+typedef struct wg_BatchDevice {
     /**
      * Device pointer to candidates
      */
@@ -285,12 +270,20 @@ typedef struct {
     /**
      * Length of each word
      */
-    size_t word_length;
+    uintptr_t word_length;
     /**
      * Bytes between word starts
      */
-    size_t stride;
-} BatchDevice;
+    uintptr_t stride;
+    /**
+     * Total buffer size in bytes
+     */
+    uintptr_t total_bytes;
+    /**
+     * Output format used (WG_FORMAT_*)
+     */
+    int32_t format;
+} wg_BatchDevice;
 
 /**
  * Create a new wordlist generator
@@ -403,9 +396,10 @@ gcc -c test_header.c -I. -I/usr/local/cuda/include
 #include <stdio.h>
 
 int main() {
-    printf("sizeof(BatchDevice) = %zu\n", sizeof(BatchDevice));
-    // Should match Rust: 8+8+8+8 = 32 bytes
-    assert(sizeof(BatchDevice) == 32);
+    printf("sizeof(struct wg_BatchDevice) = %zu\n", sizeof(struct wg_BatchDevice));
+    // Should match Rust on a 64-bit target: five 8-byte fields, one int32_t
+    // and 4 bytes of padding
+    assert(sizeof(struct wg_BatchDevice) == 48);
     return 0;
 }
 ```

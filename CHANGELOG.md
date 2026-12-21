@@ -7,8 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.35] - 2026-12-21
+
 ### Fixed
-- Throughput-based partitioning of a `MultiGpuContext` no longer favours the worker that had the bigger partition in earlier batches: the fixed cost of a work item is fitted separately from the time per word, and adaptive partitioning starts only once a worker has samples of clearly different sizes
+- Throughput-based partitioning of a `MultiGpuContext` no longer favours the worker that had the bigger partition in earlier batches: the fixed cost of a work item is fitted separately from the time per word, and a time per word counts only when it makes up at least half of the duration. Without samples of different sizes a worker uses the time per word of its latest work item, if that one had at least 1 000 000 words and the latest two took at least 5 ms each; smaller work items keep the static split. A split that has converged to one size per worker keeps the fitted fixed cost and stays throughput-based
 
 ## [1.8.34] - 2026-12-20
 

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.37] - 2026-12-21
+
+### Fixed
+- With three or more workers in a `MultiGpuContext`, one very slow worker no longer keeps the faster ones from being balanced against each other: the throughput-based split compares each worker's duration with that of every other worker instead of with the mean. One batch still scales a share by a factor between 0.9 and 1.1 before the shares are normalised, and two workers are balanced as before. With three or more workers, small differences are corrected somewhat more slowly than in 1.8.36
+
 ## [1.8.36] - 2026-12-21
 
 ### Fixed

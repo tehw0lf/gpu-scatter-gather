@@ -186,6 +186,18 @@ pub extern "C" fn wg_set_charset(
     // ... implementation ...
     0
 }
+
+/// Generate a batch in device memory
+#[no_mangle]
+pub extern "C" fn wg_generate_batch_device(
+    gen: *mut WordlistGenerator,
+    start_idx: u64,
+    count: u64,
+    batch: *mut BatchDevice,
+) -> i32 {
+    // ... implementation ...
+    0
+}
 ```
 
 ---
@@ -222,6 +234,36 @@ typedef struct wg_WordlistGenerator {
 } wg_WordlistGenerator;
 
 /**
+ * Device batch result
+ */
+typedef struct wg_BatchDevice {
+    /**
+     * Device pointer to candidates
+     */
+    uint64_t data;
+    /**
+     * Number of candidates
+     */
+    uint64_t count;
+    /**
+     * Length of each word
+     */
+    uintptr_t word_length;
+    /**
+     * Bytes between word starts
+     */
+    uintptr_t stride;
+    /**
+     * Total buffer size in bytes
+     */
+    uintptr_t total_bytes;
+    /**
+     * Output format used (WG_FORMAT_*)
+     */
+    int32_t format;
+} wg_BatchDevice;
+
+/**
  * Create a new wordlist generator
  *
  * # Arguments
@@ -245,6 +287,14 @@ int32_t wg_set_charset(struct wg_WordlistGenerator *gen,
                        int32_t charset_id,
                        const char *chars,
                        uintptr_t len);
+
+/**
+ * Generate a batch in device memory
+ */
+int32_t wg_generate_batch_device(struct wg_WordlistGenerator *gen,
+                                 uint64_t start_idx,
+                                 uint64_t count,
+                                 struct wg_BatchDevice *batch);
 
 #endif /* WORDLIST_GENERATOR_H */
 ```

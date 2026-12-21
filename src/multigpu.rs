@@ -343,8 +343,10 @@ impl KeyspacePartition {
     }
 
     /// Get the end index (exclusive)
+    ///
+    /// Like the index of each word, it wraps beyond 2^64.
     pub fn end_idx(&self) -> u64 {
-        self.start_idx + self.count
+        self.start_idx.wrapping_add(self.count)
     }
 }
 
@@ -743,7 +745,7 @@ impl MultiGpuContext {
             // Static partitioning until a batch has changed the shares
             _ => partition_keyspace(count, self.num_devices)
                 .into_iter()
-                .map(|p| KeyspacePartition::new(start_idx + p.start_idx, p.count))
+                .map(|p| KeyspacePartition::new(start_idx.wrapping_add(p.start_idx), p.count))
                 .collect(),
         }
     }
@@ -782,7 +784,7 @@ impl MultiGpuContext {
             };
 
             partitions.push(KeyspacePartition::new(current_start, count));
-            current_start += count;
+            current_start = current_start.wrapping_add(count);
         }
 
         partitions
@@ -2379,5 +2381,39 @@ mod tests {
             let output = ctx.generate_batch(&charsets, &mask, 0, 4, 0).expect(&case);
             assert_eq!(output.len(), 12, "{case}");
         }
+    }
+
+    /// The 64-bit index wraps beyond 2^64, as on a single device
+    #[test]
+    fn partitions_wrap_past_the_end_of_u64() {
+        assert_eq!(KeyspacePartition::new(u64::MAX - 1, 5).end_idx(), 3);
+
+        let partitions = MultiGpuContext::adaptive_partition(&[0.5, 0.5], u64::MAX - 1, 8);
+        assert_eq!(partitions[0].start_idx, u64::MAX - 1);
+        assert_eq!(partitions[1].start_idx, 2);
+    }
+
+    #[test]
+    fn a_range_past_the_end_of_u64_matches_a_single_device() {
+        if cuda_device_count_or_skip().is_none() {
+            return;
+        }
+        let charsets = HashMap::from([(1, b"abc".to_vec())]);
+        let mask = [1, 1];
+        let (start, count) = (u64::MAX - 5, 100);
+
+        let mut single = GpuContext::new().expect("create");
+        let expected = single
+            .generate_batch(&charsets, &mask, start, count, 0)
+            .expect("single device");
+        drop(single);
+
+        let mut ctx = MultiGpuContext::with_devices(&[0, 0]).expect("create");
+        let partitions = ctx.partition(start, count);
+        assert_eq!(partitions[1].start_idx, 44);
+        let output = ctx
+            .generate_batch(&charsets, &mask, start, count, 0)
+            .expect("two workers");
+        assert_eq!(output, expected);
     }
 }

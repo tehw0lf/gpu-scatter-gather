@@ -32,6 +32,8 @@ Create `cbindgen.toml` in project root:
 # cbindgen.toml
 
 language = "C"
+# Declare the functions extern "C" when the header is compiled as C++
+cpp_compat = true
 header = "/* libgpu_scatter_gather - Auto-generated C API */"
 include_guard = "WORDLIST_GENERATOR_H"
 autogen_warning = "/* WARNING: Auto-generated from src/ffi.rs - DO NOT EDIT */"
@@ -263,6 +265,10 @@ typedef struct wg_BatchDevice {
     int32_t format;
 } wg_BatchDevice;
 
+#ifdef __cplusplus
+extern "C" {
+#endif // __cplusplus
+
 /**
  * Create a new wordlist generator
  *
@@ -295,6 +301,10 @@ int32_t wg_generate_batch_device(struct wg_WordlistGenerator *gen,
                                  uint64_t start_idx,
                                  uint64_t count,
                                  struct wg_BatchDevice *batch);
+
+#ifdef __cplusplus
+} // extern "C"
+#endif // __cplusplus
 
 #endif /* WORDLIST_GENERATOR_H */
 ```

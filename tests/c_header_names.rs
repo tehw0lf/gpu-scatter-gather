@@ -42,3 +42,12 @@ fn header_names_the_built_library() {
         "the header must not name the library `libwordlist_generator`"
     );
 }
+
+/// Without the guard a C++ program looks for mangled names and fails to link
+#[test]
+fn header_has_a_cpp_linkage_guard() {
+    assert!(
+        HEADER.contains("#ifdef __cplusplus\nextern \"C\" {"),
+        "the header must declare its functions `extern \"C\"` for C++"
+    );
+}

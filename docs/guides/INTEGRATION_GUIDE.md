@@ -468,13 +468,7 @@ After:
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-// nvcc compiles this file as C++, and the header declares the C functions
-// without an extern "C" guard of its own. Include <cuda.h> and <stdlib.h>
-// first, outside the block.
-extern "C" {
 #include <wordlist_generator.h>
-}
 
 // MD5 hash kernel (simplified)
 __global__ void md5_kernel(

@@ -1,4 +1,6 @@
 language = "C"
+# Declare the functions extern "C" when the header is compiled as C++
+cpp_compat = true
 header = "/* libgpu_scatter_gather - Auto-generated C API */"
 include_guard = "WORDLIST_GENERATOR_H"
 autogen_warning = "/* WARNING: Auto-generated from src/ffi.rs - DO NOT EDIT */"

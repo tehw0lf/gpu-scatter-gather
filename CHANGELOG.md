@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.40] - 2026-12-21
+
+### Fixed
+- `wg_generate_batch_host`, `wg_generate_batch_device` and `wg_multigpu_generate` set an error message for a NULL handle, so `wg_get_error()` no longer returns NULL or an earlier message
+- The generated C header declares the functions `extern "C"` when compiled as C++, so C++ and `nvcc` code links without a wrapper around the `#include`
+- A multi-GPU range that passes 2^64 wraps like a single-device range instead of panicking in builds with overflow checks
+
 ## [1.8.39] - 2026-12-21
 
 ### Fixed

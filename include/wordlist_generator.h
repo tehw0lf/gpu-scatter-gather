@@ -82,6 +82,10 @@ typedef struct wg_MultiGpuGenerator {
     uint8_t _private[0];
 } wg_MultiGpuGenerator;
 
+#ifdef __cplusplus
+extern "C" {
+#endif // __cplusplus
+
 /**
  * Create a new wordlist generator
  *
@@ -509,5 +513,9 @@ int32_t wg_multigpu_get_device_count(struct wg_MultiGpuGenerator *gen);
  * Safe to call with NULL (no-op)
  */
 void wg_multigpu_destroy(struct wg_MultiGpuGenerator *gen);
+
+#ifdef __cplusplus
+} // extern "C"
+#endif // __cplusplus
 
 #endif /* WORDLIST_GENERATOR_H */

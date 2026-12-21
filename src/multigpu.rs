@@ -26,6 +26,14 @@ const MAX_DEVIATION: f64 = 0.5;
 /// timing jitter, and say little about how the words should be split.
 const MIN_BALANCED_WORDS_PER_WORKER: u64 = 1_000_000;
 
+/// Smallest share of a worker, as a fraction of an even share
+///
+/// A batch in which a worker had no work is ignored, so a worker whose share
+/// rounded down to 0 words would never get work again. With this floor it keeps
+/// some words in every batch that changes the shares, and wins its share back
+/// after a passing slowdown.
+const MIN_SHARE_OF_EVEN: f64 = 0.02;
+
 /// Shares of a batch per worker for heterogeneous GPU configurations
 ///
 /// The aim is that all workers finish a batch at the same time. After each batch
@@ -78,11 +86,21 @@ impl LoadBalancer {
             let deviation = (duration.as_secs_f64() - mean) / mean;
             *share *= 1.0 - BALANCE_GAIN * deviation.clamp(-MAX_DEVIATION, MAX_DEVIATION);
         }
+        self.normalize();
+        let floor = MIN_SHARE_OF_EVEN / workers as f64;
+        for share in &mut self.shares {
+            *share = share.max(floor);
+        }
+        self.normalize();
+        self.adjusted = true;
+    }
+
+    /// Scale the shares so that they add up to 1
+    fn normalize(&mut self) {
         let total: f64 = self.shares.iter().sum();
         for share in &mut self.shares {
             *share /= total;
         }
-        self.adjusted = true;
     }
 }
 
@@ -469,7 +487,7 @@ pub struct MultiGpuContext {
     pinned_buffers: Vec<PinnedBuffer>,
     /// Size of each pinned buffer in bytes, the limit for the output of a batch
     max_buffer_size: usize,
-    /// Performance statistics per GPU for adaptive load balancing
+    /// Share of each worker in a batch
     balancer: LoadBalancer,
 }
 
@@ -654,7 +672,7 @@ impl MultiGpuContext {
             }
         };
 
-        // Initialize GPU stats (one per device)
+        // Equal shares until batches say otherwise
         let balancer = LoadBalancer::new(num_devices);
 
         Ok(Self {
@@ -2087,6 +2105,25 @@ mod tests {
         assert_share(share, 0.5, 0.005, "later");
     }
 
+    /// A long slowdown of one worker must not leave it without work for good
+    #[test]
+    fn balancer_gives_a_slowed_worker_its_share_back() {
+        let mut balancer = LoadBalancer::new(2);
+        for _ in 0..500 {
+            let samples = [
+                (Duration::from_millis(1), 1_000_000),
+                (Duration::from_millis(50), 1_000_000),
+            ];
+            balancer.record_batch(&samples);
+        }
+        let slowed = balancer.shares().expect("adjusted")[1];
+        let words = MultiGpuContext::adaptive_partition(&[1.0 - slowed, slowed], 0, 2_000_000)[1];
+        assert!(words.count > 0, "share {slowed}");
+
+        let share = run_model(&mut balancer, [1e-9, 1e-9], 2_100_000, 200, 0.0);
+        assert_share(share, 0.5, 0.01, "after the slowdown");
+    }
+
     #[test]
     fn balancer_ignores_small_batches_and_idle_workers() {
         let mut balancer = LoadBalancer::new(2);
@@ -2190,7 +2227,7 @@ mod tests {
 
     /// A batch of 1 word on 2 workers leaves the second one an empty partition
     #[test]
-    fn two_workers_keep_balancing_after_an_empty_partition() {
+    fn two_workers_ignore_batches_with_an_empty_partition() {
         if cuda_device_count_or_skip().is_none() {
             return;
         }
@@ -2213,8 +2250,47 @@ mod tests {
                 assert_eq!(output, b"aa\n", "{case}");
             }
 
+            assert_eq!(ctx.balancer.shares(), None, "{case}");
             let counts: Vec<u64> = ctx.partition(0, 100).iter().map(|p| p.count).collect();
             assert_eq!(counts, [50, 50], "{case}");
+        }
+    }
+
+    /// Generated batches reach the balancer, and `partition` follows its shares
+    #[test]
+    fn two_workers_balance_generated_batches() {
+        if cuda_device_count_or_skip().is_none() {
+            return;
+        }
+        let mut charsets = HashMap::new();
+        charsets.insert(1, b"abcdefghij".to_vec());
+        let mask = vec![1; 7];
+
+        for async_mode in [false, true] {
+            let ctx = if async_mode {
+                MultiGpuContext::with_devices_async(&[0, 0])
+            } else {
+                MultiGpuContext::with_devices(&[0, 0])
+            };
+            let mut ctx = ctx.expect("create");
+            let case = format!("async_mode {async_mode}");
+
+            ctx.generate_batch_with(&charsets, &mask, 0, 2_000_000, 0, |data| data.len())
+                .expect(&case);
+            assert!(ctx.balancer.shares().is_some(), "{case}");
+
+            // A clearly slower first worker, so that the shares are not even
+            ctx.balancer.record_batch(&[
+                (Duration::from_secs(1), 1_000_000),
+                (Duration::from_millis(1), 1_000_000),
+            ]);
+            let shares = ctx.balancer.shares().expect(&case).to_vec();
+            assert_eq!(
+                ctx.partition(0, 1_000_000),
+                MultiGpuContext::adaptive_partition(&shares, 0, 1_000_000),
+                "{case}"
+            );
+            assert_ne!(ctx.partition(0, 1_000_000)[0].count, 500_000, "{case}");
         }
     }
 

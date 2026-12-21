@@ -22,8 +22,8 @@ const MAX_DEVIATION: f64 = 0.5;
 
 /// Smallest batch, in words per worker, that changes the shares
 ///
-/// In a smaller batch the durations are mostly the fixed cost of a work item and
-/// timing jitter, and say little about how the words should be split.
+/// In small batches the fixed cost of a work item and timing jitter can dominate
+/// the durations, which then say little about how the words should be split.
 const MIN_BALANCED_WORDS_PER_WORKER: u64 = 1_000_000;
 
 /// Smallest share of a worker, as a fraction of an even share
@@ -37,8 +37,9 @@ const MIN_SHARE_OF_EVEN: f64 = 0.02;
 /// Shares of a batch per worker for heterogeneous GPU configurations
 ///
 /// The aim is that all workers finish a batch at the same time. After each batch
-/// a worker that took longer than the mean gives up a part of its share and a
-/// faster one gains it. No cost model is fitted, so the fixed cost of a work item
+/// the share of a worker is scaled down the more, the longer it took compared
+/// with the mean, and the shares are normalised, so that share moves from slower
+/// to faster workers. No cost model is fitted, so the fixed cost of a work item
 /// (device allocation, device-to-host copy, synchronisation) does not have to be
 /// known, and batches of one size are the normal case.
 #[derive(Debug, Clone)]
@@ -2279,7 +2280,9 @@ mod tests {
                 .expect(&case);
             assert!(ctx.balancer.shares().is_some(), "{case}");
 
-            // A clearly slower first worker, so that the shares are not even
+            // From even shares, whatever the timing of that batch was: a clearly
+            // slower first worker, so that the shares are not even
+            ctx.balancer = LoadBalancer::new(2);
             ctx.balancer.record_batch(&[
                 (Duration::from_secs(1), 1_000_000),
                 (Duration::from_millis(1), 1_000_000),

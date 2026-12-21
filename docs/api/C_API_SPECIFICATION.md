@@ -171,7 +171,8 @@ void wg_destroy(wg_handle_t gen);
  * @return WG_SUCCESS or error code
  *
  * @note charset_id must be unique and non-zero
- * @note Maximum 512 total bytes across all charsets
+ * @note The charsets a mask uses, each counted once, may hold at most 512
+ *       bytes in total; above that, generation returns WG_ERROR_INVALID_PARAM
  * @note String is copied; caller retains ownership
  *
  * Example:
@@ -1019,6 +1020,9 @@ int32_t wg_multigpu_set_charset(
 - `len`: Length of array
 
 **Returns:** `WG_SUCCESS` or error code
+
+The charsets a mask uses, each counted once, may hold at most 512 bytes in
+total. Above that, `wg_multigpu_generate` returns `WG_ERROR_INVALID_PARAM`.
 
 ---
 

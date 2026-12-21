@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.41] - 2026-12-22
+
+### Fixed
+- Charset ids from 32 to 255 give correct words instead of wrong output or an illegal memory access: the ids a mask uses are numbered from 0 before the upload
+- Generation fails with an error (`WG_ERROR_INVALID_PARAM` in the C API) instead of returning wrong words when the charsets of a mask hold more than 512 bytes
+
 ## [1.8.40] - 2026-12-21
 
 ### Fixed

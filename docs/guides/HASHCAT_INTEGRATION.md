@@ -342,7 +342,8 @@ int crack_md5_with_mask(const char *mask, const uint8_t *target_hash) {
     CUdevice device;
     CUcontext context;
     cuDeviceGet(&device, 0);
-    cuCtxCreate(&context, 0, device);
+    cuDevicePrimaryCtxRetain(&context, device);
+    cuCtxSetCurrent(context);
 
     // Create generator with our CUDA context
     wg_WordlistGenerator *gen = wg_create_with_context(context);
@@ -433,7 +434,7 @@ int crack_md5_with_mask(const char *mask, const uint8_t *target_hash) {
     cuMemFree(d_target);
     cuMemFree(d_found_index);
     wg_destroy(gen);
-    cuCtxDestroy(context);
+    cuDevicePrimaryCtxRelease(device);
 
     return found_idx >= 0 ? 0 : 1;
 }
@@ -685,37 +686,7 @@ cuCtxSynchronize();  // Finish before next generation
 
 ## Complete Working Example
 
-See `examples/hashcat_pipeline.c` in the repository for a complete, compilable example demonstrating:
-
-- Generator setup with hashcat-style charsets
-- Batch generation loop with progress reporting
-- Writing to file or stdout
-- Error handling and cleanup
-- Performance monitoring
-
-**Build:**
-```bash
-gcc -o hashcat_pipeline hashcat_pipeline.c \
-    -I../include \
-    -I"${CUDA_PATH:-/usr/local/cuda}/include" \
-    -L../target/release \
-    -lgpu_scatter_gather \
-    -lcuda \
-    -Wl,-rpath,../target/release \
-    -O3
-```
-
-**Usage:**
-```bash
-# Generate to file
-./hashcat_pipeline '?l?l?l?l?l?l?l?l' > wordlist.txt
-
-# Pipe to hashcat
-./hashcat_pipeline '?l?l?l?l?d?d?d?d' | hashcat -m 0 hashes.txt
-
-# Benchmark mode
-./hashcat_pipeline '?l?l?l?l?l?l?l?l' > /dev/null
-```
+The repository has no complete hashcat program. `tests/ffi_integration_simple.c` is a compilable program against the shipped API: generator lifecycle, mask changes, output formats, device pointers and batched generation. [`CONTRIBUTING.md`](../../CONTRIBUTING.md) has the command that builds and runs it.
 
 ---
 
@@ -834,7 +805,7 @@ batch_size = (batch_size > max_batch) ? max_batch : batch_size;
 
 ## Next Steps
 
-1. **Study the complete example:** `examples/hashcat_pipeline.c`
+1. **Study a working program:** `tests/ffi_integration_simple.c`
 2. **Read C API specification:** `docs/api/C_API_SPECIFICATION.md`
 3. **Profile your integration:** Use `nvprof` or `nsys` to identify bottlenecks
 4. **Contribute back:** Share your hashcat integration via pull request!
@@ -845,7 +816,7 @@ batch_size = (batch_size > max_batch) ? max_batch : batch_size;
 
 - **Generic integration guide:** `docs/guides/INTEGRATION_GUIDE.md`
 - **John the Ripper integration:** `docs/guides/JTR_INTEGRATION.md`
-- **Performance benchmarks:** `docs/benchmarking/PERFORMANCE_COMPARISON.md`
+- **Performance benchmarks:** `docs/benchmarking/COMPETITIVE_RESULTS.md`
 - **Formal specification:** `docs/design/FORMAL_SPECIFICATION.md`
 
 ---

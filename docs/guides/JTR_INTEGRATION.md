@@ -457,6 +457,7 @@ john_register_one(&fmt_rawmd5_gpu_mask);
 
 // Format-specific state
 static struct {
+    CUdevice device;
     wg_WordlistGenerator *gen;
     wg_BatchDevice current_batch;
     uint64_t current_index;
@@ -492,7 +493,11 @@ __global__ void md5_kernel_packed(
 
     // Compare against all loaded hashes
     for (int i = 0; i < num_hashes; i++) {
-        if (memcmp(hash, target_hashes + i * 16, 16) == 0) {
+        int match = 1;
+        for (int j = 0; j < 16; j++) {
+            if (hash[j] != target_hashes[i * 16 + j]) { match = 0; break; }
+        }
+        if (match) {
             atomicExch(&found_indices[i], (int)tid);
         }
     }
@@ -502,10 +507,10 @@ static void init(struct fmt_main *self)
 {
     // Initialize CUDA
     cuInit(0);
-    CUdevice device;
     CUcontext context;
-    cuDeviceGet(&device, 0);
-    cuCtxCreate(&context, 0, device);
+    cuDeviceGet(&gpu_state.device, 0);
+    cuDevicePrimaryCtxRetain(&context, gpu_state.device);
+    cuCtxSetCurrent(context);
 
     // Create generator
     gpu_state.gen = wg_create_with_context(context);
@@ -544,6 +549,7 @@ static void done(void)
     if (gpu_state.gen) {
         wg_destroy(gpu_state.gen);
         gpu_state.gen = NULL;
+        cuDevicePrimaryCtxRelease(gpu_state.device);
     }
 }
 
@@ -1015,30 +1021,7 @@ free(buffer);
 
 ## Complete Working Example
 
-See `examples/jtr_external_mode.c` in the repository for:
-
-- Complete external mode generator with all features
-- Command-line argument parsing
-- Progress reporting
-- Distributed cracking support
-- Error handling
-
-**Build:**
-```bash
-gcc -o jtr_external_mode jtr_external_mode.c \
-    -I../include \
-    -I"${CUDA_PATH:-/usr/local/cuda}/include" \
-    -L../target/release \
-    -lgpu_scatter_gather \
-    -Wl,-rpath,../target/release \
-    -O3
-```
-
-**Usage:**
-```bash
-./jtr_external_mode --help
-./jtr_external_mode '?l?l?l?l?l?l?l?l' | john --stdin hashes.txt
-```
+The repository has no complete John the Ripper program. `tests/ffi_integration_simple.c` is a compilable program against the shipped API: generator lifecycle, mask changes, output formats, device pointers and batched generation. [`CONTRIBUTING.md`](../../CONTRIBUTING.md) has the command that builds and runs it.
 
 ---
 
@@ -1132,7 +1115,7 @@ if (gpu_state.current_batch.count == 0) {
 
 ## Next Steps
 
-1. **Try the examples:** Build and test `jtr_external_mode.c`
+1. **Try the example:** Build and run `tests/ffi_integration_simple.c`
 2. **Study the format plugin:** Understand zero-copy integration
 3. **Experiment with distributed cracking:** Test keyspace partitioning
 4. **Profile your setup:** Measure end-to-end throughput
@@ -1145,7 +1128,7 @@ if (gpu_state.current_batch.count == 0) {
 - **Generic integration guide:** `docs/guides/INTEGRATION_GUIDE.md`
 - **Hashcat integration:** `docs/guides/HASHCAT_INTEGRATION.md`
 - **C API specification:** `docs/api/C_API_SPECIFICATION.md`
-- **Performance benchmarks:** `docs/benchmarking/PERFORMANCE_COMPARISON.md`
+- **Performance benchmarks:** `docs/benchmarking/COMPETITIVE_RESULTS.md`
 - **John the Ripper docs:** https://www.openwall.com/john/doc/
 
 ---

@@ -184,7 +184,8 @@ void crack_on_gpu(int gpu_id, uint64_t start, uint64_t count) {
     CUdevice device;
     CUcontext context;
     cuDeviceGet(&device, gpu_id);
-    cuCtxCreate(&context, 0, device);
+    cuDevicePrimaryCtxRetain(&context, device);
+    cuCtxSetCurrent(context);
 
     // Create generator for this GPU
     wg_handle_t gen = wg_create(context, gpu_id);
@@ -202,7 +203,7 @@ void crack_on_gpu(int gpu_id, uint64_t start, uint64_t count) {
     crack_batch(batch);
 
     wg_destroy(gen);
-    cuCtxDestroy(context);
+    cuDevicePrimaryCtxRelease(device);
 }
 
 int main() {
@@ -493,7 +494,11 @@ __global__ void md5_kernel(
     compute_md5_gpu(word, hash);
 
     // Compare
-    if (memcmp(hash, target_hash, 16) == 0) {
+    int match = 1;
+    for (int j = 0; j < 16; j++) {
+        if (hash[j] != target_hash[j]) { match = 0; break; }
+    }
+    if (match) {
         atomicExch(found_idx, tid);
     }
 }
@@ -513,7 +518,8 @@ int main(int argc, char **argv) {
     CUdevice device;
     CUcontext context;
     cuDeviceGet(&device, 0);
-    cuCtxCreate(&context, 0, device);
+    cuDevicePrimaryCtxRetain(&context, device);
+    cuCtxSetCurrent(context);
 
     // Create wordlist generator
     wg_handle_t gen = wg_create(context, 0);
@@ -576,7 +582,7 @@ cleanup:
     cuMemFree(d_target);
     cuMemFree(d_found_idx);
     wg_destroy(gen);
-    cuCtxDestroy(context);
+    cuDevicePrimaryCtxRelease(device);
     return 0;
 }
 ```
@@ -777,7 +783,7 @@ nvidia-smi
 ## Next Steps
 
 1. **Review API specification**: `docs/api/C_API_SPECIFICATION.md`
-2. **Study examples**: `examples/c_api_*.c`
+2. **Study a working program**: `tests/ffi_integration_simple.c`
 3. **Test integration**: Build simple test program
 4. **Profile performance**: Measure throughput improvements
 5. **Submit pull request**: Contribute integration back to main project!

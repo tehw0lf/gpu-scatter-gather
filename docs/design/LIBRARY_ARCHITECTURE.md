@@ -601,13 +601,18 @@ int main() {
     uint64_t keyspace = 36ULL * 36 * 36 * 36 * 36 * 36 * 36 * 36;  // 8 chars
     uint64_t partition = keyspace / 4;  // 4 GPUs
 
+    cuInit(0);
+
     #pragma omp parallel num_threads(4)
     {
         int gpu_id = omp_get_thread_num();
 
         // Each thread manages one GPU
+        CUdevice device;
+        CUcontext ctx;
         cuDeviceGet(&device, gpu_id);
-        cuCtxCreate(&ctx, 0, device);
+        cuDevicePrimaryCtxRetain(&ctx, device);
+        cuCtxSetCurrent(ctx);
 
         wg_handle_t gen = wg_create(ctx, gpu_id);
         wg_set_charset(gen, 1, "abcdefghijklmnopqrstuvwxyz0123456789", 36);
@@ -625,6 +630,7 @@ int main() {
         crack_passwords(batch);
 
         wg_destroy(gen);
+        cuDevicePrimaryCtxRelease(device);
     }
 
     return 0;

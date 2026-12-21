@@ -24,12 +24,36 @@ const SAMPLE_DECAY: f64 = 0.8;
 /// time per word, and the fit is not used.
 const MIN_SIZE_SPREAD: f64 = 0.25;
 
-/// Smallest share of the mean duration that the fitted time per word must
-/// explain (`k * mean_x / mean_y`)
+/// Smallest share of the mean duration that the time per word must explain
+/// (`k * mean_x / mean_y`)
 ///
-/// Durations that do not grow with the size give a slope of zero up to rounding
-/// error, which can come out positive and would read as an enormous throughput.
-const MIN_PER_WORD_SHARE: f64 = 1e-9;
+/// Durations of small partitions hardly depend on the size: they are the fixed
+/// cost plus timing jitter, and the slope through them can come out positive and
+/// large. Such a slope must not decide the split, so a time per word counts only
+/// when the words of a partition cost more than the fixed cost, that is at least
+/// half of the duration.
+const MIN_PER_WORD_SHARE: f64 = 0.5;
+
+/// Smallest number of words of the latest work item from which its time per
+/// word is used without a fitted fixed cost
+///
+/// A long duration alone does not make a work item a measure of the device: a
+/// work item of a few words can take milliseconds when the GPU is shared or the
+/// host stalls.
+const MIN_UNFITTED_WORDS: u64 = 1_000_000;
+
+/// Smallest duration in seconds of the latest two work items from which the time
+/// per word of the latest, `duration / words`, is used without a fitted fixed
+/// cost
+///
+/// Without samples of different sizes the fixed cost cannot be fitted. A work
+/// item of at least 5 ms is long enough that a fixed cost of a fraction of a
+/// millisecond biases that time per word by a few percent only. Shorter work
+/// items stay at the static split until the sizes differ. Only the latest work
+/// items count, not the mean: the first one on a device is far slower than the
+/// rest (module loading), and a single stall of a short work item is not a
+/// measure of the device either.
+const MIN_UNFITTED_DURATION: f64 = 5e-3;
 
 /// Performance statistics for a single GPU
 ///
@@ -42,10 +66,21 @@ const MIN_PER_WORD_SHARE: f64 = 1e-9;
 /// because the fixed cost dominates small partitions, so the model is fitted by
 /// weighted least squares over the samples, each earlier sample weighted by
 /// [`SAMPLE_DECAY`] less with every new one. The throughput is `1 / k`.
+///
+/// The fit needs samples of clearly different sizes, which a loop with a fixed
+/// batch size does not give, and a split that has converged gives every worker
+/// the same size again. So the fixed cost of the last usable fit is kept and
+/// only `k` follows the recent samples, and a worker that never had such a fit
+/// uses the time per word of its latest work item if that is long enough (see
+/// [`MIN_UNFITTED_DURATION`]).
 #[derive(Debug, Clone)]
 struct GpuStats {
     /// Last completion time for a work item
     last_completion_time: Duration,
+    /// Words of that work item
+    last_words: u64,
+    /// Completion time of the work item before it, in seconds
+    previous_seconds: f64,
     /// Decayed sum of the sample weights
     weight: f64,
     /// Decayed sum of the word counts `x`
@@ -58,6 +93,8 @@ struct GpuStats {
     sum_xy: f64,
     /// Number of samples collected
     sample_count: usize,
+    /// Fixed cost `c` in seconds of the last fit over samples of different sizes
+    fixed_cost: Option<f64>,
 }
 
 impl GpuStats {
@@ -65,12 +102,15 @@ impl GpuStats {
     fn new() -> Self {
         Self {
             last_completion_time: Duration::ZERO,
+            last_words: 0,
+            previous_seconds: 0.0,
             weight: 0.0,
             sum_x: 0.0,
             sum_y: 0.0,
             sum_xx: 0.0,
             sum_xy: 0.0,
             sample_count: 0,
+            fixed_cost: None,
         }
     }
 
@@ -90,7 +130,9 @@ impl GpuStats {
             return;
         }
 
+        self.previous_seconds = self.last_completion_time.as_secs_f64();
         self.last_completion_time = duration;
+        self.last_words = words;
 
         let x = words as f64;
         let y = duration.as_secs_f64();
@@ -101,16 +143,74 @@ impl GpuStats {
         self.sum_xy = SAMPLE_DECAY * self.sum_xy + x * y;
 
         self.sample_count += 1;
+
+        if let Some((c, _)) = self.fit_over_sizes() {
+            self.fixed_cost = Some(c.max(0.0));
+        }
     }
 
-    /// Fitted `(c, k)`: fixed cost per work item in seconds and time per word in
-    /// seconds
+    /// Fitted `(c, k)` over the samples: fixed cost per work item in seconds and
+    /// time per word in seconds
     ///
-    /// `None` when the fit is not usable: fewer than 2 samples, word counts that
-    /// do not differ clearly (see [`MIN_SIZE_SPREAD`]), or a time per word that
-    /// is not finite, not positive (or only by rounding error, see
-    /// [`MIN_PER_WORD_SHARE`]) or whose inverse is not finite.
+    /// `None` when there is no usable fit: fewer than 2 samples, or none of
+    /// - the fit over samples of different sizes ([`Self::fit_over_sizes`]), and
+    ///   when the sizes differ clearly but that fit is not usable, there is none,
+    /// - the kept fixed cost of an earlier such fit with the recent mean
+    ///   duration, when the time per word that is left explains at least
+    ///   [`MIN_PER_WORD_SHARE`] of it,
+    /// - for a worker without such a fit, the time per word of the latest work
+    ///   item with a fixed cost of 0, when it and the one before took at least
+    ///   [`MIN_UNFITTED_DURATION`] and it had at least [`MIN_UNFITTED_WORDS`].
+    ///
+    /// The time per word must also be finite, positive and have a finite inverse.
     fn fit(&self) -> Option<(f64, f64)> {
+        if self.sample_count < 2 {
+            return None;
+        }
+        if let Some(fit) = self.fit_over_sizes() {
+            return Some(fit);
+        }
+        if self.sizes_differ() {
+            // The samples say the time per word is not usable, so a mean is not either
+            return None;
+        }
+        let mean_x = self.sum_x / self.weight;
+        let mean_y = self.sum_y / self.weight;
+        let (c, k) = match self.fixed_cost {
+            Some(c) => {
+                let k = (mean_y - c) / mean_x;
+                // A NaN fails the comparison and so ends in `None`
+                if !(k * mean_x >= MIN_PER_WORD_SHARE * mean_y) {
+                    return None;
+                }
+                (c, k)
+            }
+            None => {
+                let seconds = self.last_completion_time.as_secs_f64();
+                if seconds.min(self.previous_seconds) < MIN_UNFITTED_DURATION
+                    || self.last_words < MIN_UNFITTED_WORDS
+                {
+                    return None;
+                }
+                (0.0, seconds / self.last_words as f64)
+            }
+        };
+        (k.is_finite() && k > 0.0 && (1.0 / k).is_finite()).then_some((c, k))
+    }
+
+    /// Whether the sampled word counts differ clearly (see [`MIN_SIZE_SPREAD`])
+    fn sizes_differ(&self) -> bool {
+        let mean_x = self.sum_x / self.weight;
+        let var_x = self.sum_xx / self.weight - mean_x * mean_x;
+        // A NaN fails the comparison
+        var_x >= (MIN_SIZE_SPREAD * mean_x).powi(2)
+    }
+
+    /// Least-squares `(c, k)` over the samples, when their sizes differ clearly
+    /// (see [`MIN_SIZE_SPREAD`]) and the slope is usable: finite, with a finite
+    /// inverse, and the time per word explains at least [`MIN_PER_WORD_SHARE`]
+    /// of the mean duration
+    fn fit_over_sizes(&self) -> Option<(f64, f64)> {
         if self.sample_count < 2 {
             return None;
         }
@@ -119,13 +219,11 @@ impl GpuStats {
         let var_x = self.sum_xx / self.weight - mean_x * mean_x;
         let cov = self.sum_xy / self.weight - mean_x * mean_y;
 
-        // A NaN fails the comparison and so ends in `None`
-        let spread_ok = var_x >= (MIN_SIZE_SPREAD * mean_x).powi(2);
-        if !spread_ok {
+        if !self.sizes_differ() {
             return None;
         }
         let k = cov / var_x;
-        if !(k.is_finite() && (1.0 / k).is_finite() && k * mean_x > MIN_PER_WORD_SHARE * mean_y) {
+        if !(k.is_finite() && (1.0 / k).is_finite() && k * mean_x >= MIN_PER_WORD_SHARE * mean_y) {
             return None;
         }
         let c = mean_y - k * mean_x;
@@ -2200,8 +2298,8 @@ mod tests {
         assert!(!small.has_reliable_estimate());
 
         // One large sample gives both a size spread, and the same speed
-        record_model(&mut big, fixed, per_word, 500_000);
-        record_model(&mut small, fixed, per_word, 500_000);
+        record_model(&mut big, fixed, per_word, 2_000_000);
+        record_model(&mut small, fixed, per_word, 2_000_000);
         assert!(big.has_reliable_estimate());
         assert!(small.has_reliable_estimate());
         assert_close(
@@ -2230,6 +2328,84 @@ mod tests {
             throughput < 700_000.0 && throughput > 500_000.0,
             "{throughput}"
         );
+    }
+
+    /// A split that has converged gives every batch the same size again; the fit
+    /// must not get lost, and must follow the speed
+    #[test]
+    fn gpu_stats_keeps_the_fit_for_batches_of_one_size() {
+        let (fixed, per_word) = (250e-6, 2e-9);
+        let mut stats = GpuStats::new();
+        for words in [1_000_000, 3_000_000, 5_000_000] {
+            record_model(&mut stats, fixed, per_word, words);
+        }
+        assert!(stats.has_reliable_estimate());
+
+        for batch in 0..40 {
+            record_model(&mut stats, fixed, per_word, 4_000_000);
+            assert!(stats.has_reliable_estimate(), "batch {batch}");
+            assert_close(stats.throughput(), 1.0 / per_word, 0.01, "throughput");
+        }
+
+        // The device becomes twice as slow, still with one size
+        for _ in 0..40 {
+            record_model(&mut stats, fixed, 2.0 * per_word, 4_000_000);
+        }
+        assert_close(
+            stats.throughput(),
+            0.5 / per_word,
+            0.01,
+            "slower throughput",
+        );
+    }
+
+    /// Long work items of one size need no spread: the fixed cost is a small part
+    #[test]
+    fn gpu_stats_uses_long_work_items_of_one_size() {
+        let (fixed, per_word) = (250e-6, 2e-9);
+        let mut stats = GpuStats::new();
+        for _ in 0..3 {
+            record_model(&mut stats, fixed, per_word, 5_000_000);
+        }
+        assert!(stats.has_reliable_estimate());
+        assert_close(stats.throughput(), 1.0 / per_word, 0.05, "throughput");
+
+        // Work items of a few hundred microseconds are mostly the fixed cost
+        let mut short = GpuStats::new();
+        for _ in 0..3 {
+            record_model(&mut short, fixed, per_word, 100_000);
+        }
+        assert!(!short.has_reliable_estimate());
+
+        // A stall of a work item of a few words is no measure either
+        let mut stalled = GpuStats::new();
+        for _ in 0..3 {
+            stalled.record_completion(Duration::from_millis(8), 2);
+        }
+        assert!(!stalled.has_reliable_estimate());
+    }
+
+    /// Durations of small partitions are the fixed cost plus jitter, whatever
+    /// the sizes: the slope through them must not become a throughput
+    #[test]
+    fn gpu_stats_ignores_jitter_of_small_partitions() {
+        let sizes = [1u64, 3, 25, 7, 50, 12, 2, 40];
+        for seed in 0..200u64 {
+            let mut state = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let mut stats = GpuStats::new();
+            for sample in 0..30 {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                let jitter = ((state >> 33) as f64 / (1u64 << 31) as f64) * 0.6 - 0.3;
+                let words = sizes[sample % sizes.len()];
+                stats.record_completion(Duration::from_secs_f64(250e-6 * (1.0 + jitter)), words);
+                assert!(
+                    !stats.has_reliable_estimate(),
+                    "seed {seed}, sample {sample}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -2450,7 +2626,7 @@ mod tests {
         };
         assert!(ctx.gpu_stats.iter().all(|s| s.has_reliable_estimate()));
         for estimate in [f64::NAN, f64::INFINITY] {
-            ctx.gpu_stats[2].sum_xy = estimate;
+            ctx.gpu_stats[2].sum_x = estimate;
             assert_eq!(ctx.gpu_stats[2].throughput(), 0.0, "{estimate}");
             assert!(!ctx.gpu_stats[2].has_reliable_estimate(), "{estimate}");
             let partitions = ctx.partition(0, 100);
@@ -2461,6 +2637,56 @@ mod tests {
                 [(0, 25), (25, 25), (50, 25), (75, 25)],
                 "{estimate}"
             );
+        }
+    }
+
+    /// Context with `num` workers' worth of fresh statistics on one device, or
+    /// `None` when no device is available. Only usable for partitioning.
+    fn fresh_stats_context(num: usize) -> Option<MultiGpuContext> {
+        let mut ctx = match MultiGpuContext::with_devices(&[0]) {
+            Ok(ctx) => ctx,
+            Err(e) => {
+                println!("No GPU available for partition test: {e}");
+                return None;
+            }
+        };
+        ctx.num_devices = num;
+        ctx.gpu_stats = (0..num).map(|_| GpuStats::new()).collect();
+        Some(ctx)
+    }
+
+    /// Batches of one size, the usual way to drive a `MultiGpuContext`: two
+    /// devices of different speed must get a split that becomes adaptive and
+    /// stays so, with and without batches of other sizes before
+    #[test]
+    fn partition_becomes_adaptive_and_stays_for_batches_of_one_size() {
+        let fixed = 250e-6;
+        let per_word = [1e-9, 2e-9];
+        let batch = 10_000_000u64;
+
+        for warm_up in [&[][..], &[1_000_000, 3_000_000, 10_000_000][..]] {
+            let Some(mut ctx) = fresh_stats_context(2) else {
+                return;
+            };
+            for &words in warm_up.iter().chain(std::iter::repeat(&batch).take(60)) {
+                let partitions = ctx.partition(0, words);
+                for (i, p) in partitions.iter().enumerate() {
+                    let seconds = fixed + per_word[i] * p.count as f64;
+                    ctx.gpu_stats[i].record_completion(Duration::from_secs_f64(seconds), p.count);
+                }
+            }
+            for round in 0..20 {
+                let partitions = ctx.partition(0, batch);
+                let share = partitions[0].count as f64 / batch as f64;
+                assert!(
+                    (share - 2.0 / 3.0).abs() < 0.03,
+                    "warm-up {warm_up:?}, round {round}: share of the faster worker {share}"
+                );
+                for (i, p) in partitions.iter().enumerate() {
+                    let seconds = fixed + per_word[i] * p.count as f64;
+                    ctx.gpu_stats[i].record_completion(Duration::from_secs_f64(seconds), p.count);
+                }
+            }
         }
     }
 

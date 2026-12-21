@@ -13,7 +13,8 @@ use std::time::Duration;
 /// How far one batch moves a worker's share towards equal finishing times
 const BALANCE_GAIN: f64 = 0.2;
 
-/// Largest relative deviation from the mean duration that one batch acts on
+/// Largest relative difference between the durations of two workers that one
+/// batch acts on
 ///
 /// Together with [`BALANCE_GAIN`] it limits what a single stall or a slow first
 /// work item can do: a share changes by at most 10 % of itself per batch, before
@@ -39,16 +40,18 @@ const MIN_SHARE_OF_EVEN: f64 = 0.02;
 ///
 /// The aim is that all workers finish a batch at the same time. After each batch
 /// the share of a worker is scaled down the more, the longer it took compared
-/// with the mean, and the shares are normalised, so that share moves from slower
-/// to faster workers. No cost model is fitted, so the fixed cost of a work item
-/// (device allocation, device-to-host copy, synchronisation) does not have to be
-/// known, and batches of one size are the normal case.
+/// with the other workers, and the shares are normalised, so that share moves
+/// from slower to faster workers. No cost model is fitted, so the fixed cost of
+/// a work item (device allocation, device-to-host copy, synchronisation) does
+/// not have to be known, and batches of one size are the normal case.
 ///
-/// The deviation from the mean is clamped to [`MAX_DEVIATION`], so workers that
-/// all take less than half the mean duration are scaled alike, and so are
-/// workers that all take more than 1.5 times of it. With three or more workers,
-/// one very slow worker therefore keeps the faster ones from being balanced
-/// against each other. With two workers this cannot happen.
+/// The deviation of a worker is the average, over every other worker, of the
+/// difference of the two durations divided by their sum, each clamped to
+/// [`MAX_DEVIATION`]. Of two workers that took different times, the slower one
+/// therefore always gets the larger deviation. Do not simplify this to a clamped
+/// deviation from the mean duration: one very slow worker raises the mean so far
+/// that all the others reach the clamp, are scaled alike and are no longer
+/// balanced against each other.
 #[derive(Debug, Clone)]
 struct LoadBalancer {
     /// Share of each worker, adding up to 1
@@ -89,10 +92,15 @@ impl LoadBalancer {
             return;
         }
 
-        let mean = samples.iter().map(|(d, _)| d.as_secs_f64()).sum::<f64>() / workers as f64;
-        for (share, (duration, _)) in self.shares.iter_mut().zip(samples) {
-            let deviation = (duration.as_secs_f64() - mean) / mean;
-            *share *= 1.0 - BALANCE_GAIN * deviation.clamp(-MAX_DEVIATION, MAX_DEVIATION);
+        let seconds: Vec<f64> = samples.iter().map(|(d, _)| d.as_secs_f64()).collect();
+        for (share, &own) in self.shares.iter_mut().zip(&seconds) {
+            // The term of a worker with itself is 0
+            let deviation = seconds
+                .iter()
+                .map(|&other| ((own - other) / (own + other)).clamp(-MAX_DEVIATION, MAX_DEVIATION))
+                .sum::<f64>()
+                / (workers - 1) as f64;
+            *share *= 1.0 - BALANCE_GAIN * deviation;
         }
         self.normalize();
         let floor = MIN_SHARE_OF_EVEN / workers as f64;
@@ -2111,6 +2119,36 @@ mod tests {
         assert_share(share, 0.5, 0.06, "right after the stall");
         let share = run_model(&mut balancer, per_word, 10_000_000, 100, 0.0);
         assert_share(share, 0.5, 0.005, "later");
+    }
+
+    /// One very slow worker must not keep the others from being balanced
+    /// against each other
+    #[test]
+    fn balancer_balances_the_others_next_to_a_very_slow_worker() {
+        let per_word = [1e-9, 2e-9, 2e-9];
+        let batch = 30_000_000u64;
+        for stuck in [0.05, 1.0, 100.0] {
+            let mut balancer = LoadBalancer::new(3);
+            for _ in 0..200 {
+                let shares = balancer
+                    .shares()
+                    .map_or(vec![1.0 / 3.0; 3], <[f64]>::to_vec);
+                let samples: Vec<(Duration, u64)> = shares
+                    .iter()
+                    .enumerate()
+                    .map(|(i, share)| {
+                        let words = (batch as f64 * share).round() as u64;
+                        let fixed = if i == 2 { stuck } else { 250e-6 };
+                        let seconds = fixed + per_word[i] * words as f64;
+                        (Duration::from_secs_f64(seconds), words)
+                    })
+                    .collect();
+                balancer.record_batch(&samples);
+            }
+            let shares = balancer.shares().expect("adjusted");
+            let part = shares[0] / (shares[0] + shares[1]);
+            assert_share(part, 2.0 / 3.0, 0.01, &format!("stuck for {stuck} s"));
+        }
     }
 
     /// A long slowdown of one worker must not leave it without work for good

@@ -140,6 +140,9 @@ void wg_destroy(struct wg_WordlistGenerator *gen);
  * * `chars` - Character array
  * * `len` - Length of character array
  *
+ * The charsets a mask uses, each counted once, may hold at most 512 bytes in
+ * total. Above that, generation returns `wg_WG_ERROR_INVALID_PARAM`.
+ *
  * # Returns
  * wg_WG_SUCCESS or error code
  */
@@ -429,6 +432,9 @@ struct wg_MultiGpuGenerator *wg_multigpu_create_with_devices(const int32_t *devi
  * * `charset_id` - Identifier (1-255)
  * * `chars` - Character array
  * * `len` - Length of character array
+ *
+ * The charsets a mask uses, each counted once, may hold at most 512 bytes in
+ * total. Above that, generation returns `wg_WG_ERROR_INVALID_PARAM`.
  *
  * # Returns
  * wg_WG_SUCCESS or error code

@@ -7,7 +7,7 @@
 // FFI functions accept raw pointers from C, which is inherently unsafe but necessary
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
-use crate::gpu::GpuContext;
+use crate::gpu::{CharsetDataTooLarge, GpuContext};
 use crate::multigpu::MultiGpuContext;
 use cuda_driver_sys::*;
 use std::cell::RefCell;
@@ -102,6 +102,15 @@ impl Drop for GeneratorInternal {
 // Thread-local error storage
 thread_local! {
     static LAST_ERROR: RefCell<Option<CString>> = const { RefCell::new(None) };
+}
+
+/// Error code for a failed generation
+fn generation_error_code(error: &anyhow::Error) -> i32 {
+    if error.is::<CharsetDataTooLarge>() {
+        WG_ERROR_INVALID_PARAM
+    } else {
+        WG_ERROR_CUDA
+    }
 }
 
 fn set_error(msg: String) {
@@ -214,6 +223,9 @@ pub extern "C" fn wg_destroy(gen: *mut WordlistGenerator) {
 /// * `charset_id` - Identifier (1-255)
 /// * `chars` - Character array
 /// * `len` - Length of character array
+///
+/// The charsets a mask uses, each counted once, may hold at most 512 bytes in
+/// total. Above that, generation returns `wg_WG_ERROR_INVALID_PARAM`.
 ///
 /// # Returns
 /// wg_WG_SUCCESS or error code
@@ -494,7 +506,7 @@ pub extern "C" fn wg_generate_batch_host(
         }
         Err(e) => {
             set_error(format!("Generation failed: {e}"));
-            WG_ERROR_CUDA as isize
+            generation_error_code(&e) as isize
         }
     }
 }
@@ -593,7 +605,7 @@ pub extern "C" fn wg_generate_batch_device(
         }
         Err(e) => {
             set_error(format!("Device generation failed: {e}"));
-            WG_ERROR_CUDA
+            generation_error_code(&e)
         }
     }
 }
@@ -746,7 +758,7 @@ pub extern "C" fn wg_generate_batch_stream(
         }
         Err(e) => {
             set_error(format!("GPU generation failed: {e}"));
-            WG_ERROR_CUDA
+            generation_error_code(&e)
         }
     }
 }
@@ -1095,6 +1107,9 @@ pub extern "C" fn wg_multigpu_create_with_devices(
 /// * `chars` - Character array
 /// * `len` - Length of character array
 ///
+/// The charsets a mask uses, each counted once, may hold at most 512 bytes in
+/// total. Above that, generation returns `wg_WG_ERROR_INVALID_PARAM`.
+///
 /// # Returns
 /// wg_WG_SUCCESS or error code
 #[no_mangle]
@@ -1313,7 +1328,7 @@ pub extern "C" fn wg_multigpu_generate(
         }
         Err(e) => {
             set_error(format!("Multi-GPU generation failed: {e}"));
-            WG_ERROR_CUDA as isize
+            generation_error_code(&e) as isize
         }
     }
 }

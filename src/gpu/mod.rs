@@ -11,6 +11,67 @@ use std::ffi::CString;
 use std::marker::PhantomData;
 use std::ptr;
 
+/// Bytes of charset data the kernels cache in shared memory (`s_charset_data`)
+const MAX_CHARSET_DATA: usize = 512;
+
+/// The charsets a mask uses hold more bytes than the kernels can cache
+#[derive(Debug)]
+pub(crate) struct CharsetDataTooLarge(usize);
+
+impl std::fmt::Display for CharsetDataTooLarge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Charset data too large: the charsets used by the mask have {} bytes, \
+             at most {MAX_CHARSET_DATA} are supported",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for CharsetDataTooLarge {}
+
+/// The kernel inputs that describe the charsets of a mask
+struct CharsetTables {
+    data: Vec<u8>,
+    offsets: Vec<i32>,
+    sizes: Vec<i32>,
+    mask_pattern: Vec<i32>,
+}
+
+impl CharsetTables {
+    /// Number the charsets the mask uses from 0, in order of first appearance.
+    ///
+    /// The kernels index 32-entry tables with these numbers, so the caller's
+    /// ids must not reach them. A mask of at most 32 positions fits.
+    fn new(charsets: &HashMap<usize, Vec<u8>>, mask: &[usize]) -> Result<Self> {
+        let mut tables = Self {
+            data: Vec::new(),
+            offsets: Vec::new(),
+            sizes: Vec::new(),
+            mask_pattern: Vec::with_capacity(mask.len()),
+        };
+        let mut ids = Vec::new();
+
+        for &id in mask {
+            let index = ids.iter().position(|&seen| seen == id).unwrap_or_else(|| {
+                let charset = charsets.get(&id).map_or(&[][..], Vec::as_slice);
+                tables.offsets.push(tables.data.len() as i32);
+                tables.sizes.push(charset.len() as i32);
+                tables.data.extend_from_slice(charset);
+                ids.push(id);
+                ids.len() - 1
+            });
+            tables.mask_pattern.push(index as i32);
+        }
+
+        if tables.data.len() > MAX_CHARSET_DATA {
+            return Err(CharsetDataTooLarge(tables.data.len()).into());
+        }
+        Ok(tables)
+    }
+}
+
 /// GPU context for wordlist generation
 pub struct GpuContext {
     context: CUcontext,
@@ -389,23 +450,12 @@ impl GpuContext {
         let _guard = self.make_current()?;
         unsafe {
             // Prepare charset data
-            let mut charset_data = Vec::new();
-            let mut charset_offsets = Vec::new();
-            let mut charset_sizes = Vec::new();
-
-            let max_charset_id = *mask.iter().max().unwrap_or(&0);
-            for id in 0..=max_charset_id {
-                if let Some(charset) = charsets.get(&id) {
-                    charset_offsets.push(charset_data.len() as i32);
-                    charset_sizes.push(charset.len() as i32);
-                    charset_data.extend_from_slice(charset);
-                } else {
-                    charset_offsets.push(0);
-                    charset_sizes.push(0);
-                }
-            }
-
-            let mask_pattern: Vec<i32> = mask.iter().map(|&x| x as i32).collect();
+            let CharsetTables {
+                data: charset_data,
+                offsets: charset_offsets,
+                sizes: charset_sizes,
+                mask_pattern,
+            } = CharsetTables::new(charsets, mask)?;
             let word_length = mask.len() as i32;
 
             // Allocate GPU memory
@@ -598,23 +648,12 @@ impl GpuContext {
         let _guard = self.make_current()?;
         unsafe {
             // Prepare charset data
-            let mut charset_data = Vec::new();
-            let mut charset_offsets = Vec::new();
-            let mut charset_sizes = Vec::new();
-
-            let max_charset_id = *mask.iter().max().unwrap_or(&0);
-            for id in 0..=max_charset_id {
-                if let Some(charset) = charsets.get(&id) {
-                    charset_offsets.push(charset_data.len() as i32);
-                    charset_sizes.push(charset.len() as i32);
-                    charset_data.extend_from_slice(charset);
-                } else {
-                    charset_offsets.push(0);
-                    charset_sizes.push(0);
-                }
-            }
-
-            let mask_pattern: Vec<i32> = mask.iter().map(|&x| x as i32).collect();
+            let CharsetTables {
+                data: charset_data,
+                offsets: charset_offsets,
+                sizes: charset_sizes,
+                mask_pattern,
+            } = CharsetTables::new(charsets, mask)?;
             let word_length = mask.len() as i32;
 
             // Allocate GPU memory
@@ -736,23 +775,12 @@ impl GpuContext {
         let _guard = unsafe { ContextGuard::push(self.context)? };
         unsafe {
             // Prepare charset data
-            let mut charset_data = Vec::new();
-            let mut charset_offsets = Vec::new();
-            let mut charset_sizes = Vec::new();
-
-            let max_charset_id = *mask.iter().max().unwrap_or(&0);
-            for id in 0..=max_charset_id {
-                if let Some(charset) = charsets.get(&id) {
-                    charset_offsets.push(charset_data.len() as i32);
-                    charset_sizes.push(charset.len() as i32);
-                    charset_data.extend_from_slice(charset);
-                } else {
-                    charset_offsets.push(0);
-                    charset_sizes.push(0);
-                }
-            }
-
-            let mask_pattern: Vec<i32> = mask.iter().map(|&x| x as i32).collect();
+            let CharsetTables {
+                data: charset_data,
+                offsets: charset_offsets,
+                sizes: charset_sizes,
+                mask_pattern,
+            } = CharsetTables::new(charsets, mask)?;
             let word_length = mask.len() as i32;
 
             // Calculate output size based on format
@@ -961,6 +989,28 @@ unsafe fn check_cuda(result: CUresult) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn charset_ids_are_numbered_in_order_of_first_appearance() {
+        let charsets = HashMap::from([
+            (255, b"ab".to_vec()),
+            (32, b"cde".to_vec()),
+            (7, b"unused".to_vec()),
+        ]);
+        let tables = CharsetTables::new(&charsets, &[255, 32, 255]).expect("tables");
+        assert_eq!(tables.data, b"abcde");
+        assert_eq!(tables.offsets, [0, 2]);
+        assert_eq!(tables.sizes, [2, 3]);
+        assert_eq!(tables.mask_pattern, [0, 1, 0]);
+    }
+
+    #[test]
+    fn charset_data_is_limited_to_512_bytes() {
+        let charsets = HashMap::from([(1, vec![0; 512]), (2, vec![0; 1])]);
+        assert!(CharsetTables::new(&charsets, &[1, 1]).is_ok());
+        let error = CharsetTables::new(&charsets, &[1, 2]).err().expect("error");
+        assert!(error.is::<CharsetDataTooLarge>(), "{error}");
+    }
 
     #[test]
     fn batch_of_zero_words_is_empty() {

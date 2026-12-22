@@ -167,7 +167,7 @@ void wg_destroy(wg_handle_t gen);
  * @param gen Generator handle
  * @param charset_id Charset identifier (1-255)
  * @param chars Null-terminated string of characters
- * @param len Length of chars (or 0 for strlen)
+ * @param len Number of bytes in chars (1 to 512)
  * @return WG_SUCCESS or error code
  *
  * @note charset_id must be unique and non-zero

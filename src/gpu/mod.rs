@@ -988,6 +988,8 @@ unsafe fn check_cuda(result: CUresult) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn charset_ids_are_numbered_in_order_of_first_appearance() {
         let charsets = HashMap::from([
@@ -1009,8 +1011,6 @@ mod tests {
         let error = CharsetTables::new(&charsets, &[1, 2]).err().expect("error");
         assert!(error.is::<CharsetDataTooLarge>(), "{error}");
     }
-
-    use super::*;
 
     #[test]
     fn batch_of_zero_words_is_empty() {

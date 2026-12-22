@@ -231,7 +231,7 @@ See [Multi-GPU Benchmarking Results](docs/benchmarking/MULTI_GPU_RESULTS.md) for
 
 ```bash
 # Generate wordlist and pipe to hashcat
-cargo run --release --example benchmark_stdout | hashcat -m 2500 capture.hccapx
+cargo run --release --example benchmark_stdout | hashcat -m 22000 capture.hc22000
 ```
 
 See [examples/benchmark_john_pipe.rs](examples/benchmark_john_pipe.rs) for John the Ripper integration.

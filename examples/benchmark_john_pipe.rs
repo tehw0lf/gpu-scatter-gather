@@ -11,6 +11,14 @@ use std::collections::HashMap;
 use std::env;
 use std::io::{self, Write};
 
+/// Returns `true` when the reader has closed the pipe, for example after a password was found.
+fn reader_gone(result: io::Result<()>) -> io::Result<bool> {
+    match result {
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(true),
+        other => other.map(|()| false),
+    }
+}
+
 fn main() -> Result<()> {
     // Get batch count from args, default to 20 (1 billion words)
     let args: Vec<String> = env::args().collect();
@@ -59,7 +67,7 @@ fn main() -> Result<()> {
     for batch in 0..total_batches {
         let start_index = batch * batch_size;
 
-        let _ = ctx.generate_batch_with(
+        let written = ctx.generate_batch_with(
             &charsets,
             &mask,
             start_index,
@@ -67,6 +75,10 @@ fn main() -> Result<()> {
             WG_FORMAT_NEWLINES,
             |data| writer.write_all(data),
         )?;
+        if reader_gone(written)? {
+            eprintln!("Reader closed the pipe, stopping");
+            return Ok(());
+        }
 
         if (batch + 1) % 10 == 0 {
             eprintln!(
@@ -78,7 +90,10 @@ fn main() -> Result<()> {
         }
     }
 
-    writer.flush()?;
+    if reader_gone(writer.flush())? {
+        eprintln!("Reader closed the pipe, stopping");
+        return Ok(());
+    }
     eprintln!();
     eprintln!(
         "✅ Done! Piped {:.2} billion words",

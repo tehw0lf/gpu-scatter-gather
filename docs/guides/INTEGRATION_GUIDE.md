@@ -179,6 +179,8 @@ for (uint64_t start = 0; start < keyspace; start += batch_size) {
 **Scenario**: Split keyspace across multiple GPUs
 
 ```c
+#include <stdio.h>
+
 void crack_on_gpu(int gpu_id, uint64_t start, uint64_t count) {
     // Set GPU device
     CUdevice device;

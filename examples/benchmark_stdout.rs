@@ -10,6 +10,14 @@ use gpu_scatter_gather::Charset;
 use std::collections::HashMap;
 use std::io::{self, Write};
 
+/// Returns `true` when the reader has closed the pipe, for example after a password was found.
+fn reader_gone(result: io::Result<()>) -> io::Result<bool> {
+    match result {
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(true),
+        other => other.map(|()| false),
+    }
+}
+
 fn main() -> Result<()> {
     // Write info to stderr so it doesn't interfere with stdout wordlist
     eprintln!("🚀 Stdout Piping Benchmark");
@@ -54,7 +62,7 @@ fn main() -> Result<()> {
     for batch in 0..total_batches {
         let start_index = batch * batch_size;
 
-        let _ = ctx.generate_batch_with(
+        let written = ctx.generate_batch_with(
             &charsets,
             &mask,
             start_index,
@@ -62,6 +70,10 @@ fn main() -> Result<()> {
             WG_FORMAT_NEWLINES,
             |data| writer.write_all(data),
         )?;
+        if reader_gone(written)? {
+            eprintln!("Reader closed the pipe, stopping");
+            return Ok(());
+        }
 
         // Progress to stderr every 10 batches
         if (batch + 1) % 10 == 0 {
@@ -74,7 +86,10 @@ fn main() -> Result<()> {
         }
     }
 
-    writer.flush()?;
+    if reader_gone(writer.flush())? {
+        eprintln!("Reader closed the pipe, stopping");
+        return Ok(());
+    }
 
     eprintln!();
     eprintln!(

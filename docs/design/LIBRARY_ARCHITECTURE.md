@@ -596,6 +596,7 @@ int main() {
 ```c
 #include <wordlist_generator.h>
 #include <omp.h>
+#include <stdio.h>
 
 int main() {
     uint64_t keyspace = 36ULL * 36 * 36 * 36 * 36 * 36 * 36 * 36;  // 8 chars

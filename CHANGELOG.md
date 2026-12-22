@@ -11,8 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `benchmark_stdout` and `benchmark_john_pipe` write one word per line, so hashcat and John the Ripper can read the piped words
-- The multi-GPU sketches generate their partition in batches and check the result, instead of asking for a whole partition in one device batch
+- The multi-GPU sketches in the integration guide and the library architecture document generate their partition in batches and check the result, instead of asking for a whole partition in one device batch
 - The `wg_generate_batch_device` and `wg_generate_batch_host` samples in the FFI implementation guide set an error message for a NULL handle
+- `benchmark_stdout` and `benchmark_john_pipe` stop when the reader closes the pipe and report other write errors, instead of discarding them
+- The hashcat command in the README uses mode 22000, as hashcat refuses the deprecated mode 2500
 
 ## [1.8.41] - 2026-12-22
 
